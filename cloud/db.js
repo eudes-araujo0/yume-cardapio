@@ -65,13 +65,19 @@ export async function ensureDatabase(){
     if(!marker.length){
       const values=[];
       const rows=catalog.map((p,i)=>{
-        const start=i*12;
-        values.push(`catalog:${i}`,p.name,p.description,p.price,p.category,p.period,p.image,p.badge,p.popular,p.active,JSON.stringify(p.extras),JSON.stringify(p.images));
-        return `(${Array.from({length:12},(_,j)=>`$${start+j+1}`).join(',')})`;
+        const start=i*13;
+        values.push(`catalog:${i}`,p.name,p.description,p.price,p.category,p.period,p.image,p.badge,p.popular,p.active,JSON.stringify(p.extras),JSON.stringify(p.images),p.quoteOnly?1:0);
+        return `(${Array.from({length:13},(_,j)=>`$${start+j+1}`).join(',')})`;
       });
-      await query(`INSERT INTO products(seed_key,name,description,price,category,period,image,badge,popular,active,extras,images) VALUES ${rows.join(',')} ON CONFLICT(seed_key) DO NOTHING`,values);
+      await query(`INSERT INTO products(seed_key,name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES ${rows.join(',')} ON CONFLICT(seed_key) DO NOTHING`,values);
       await query("INSERT INTO settings(key,value) VALUES('catalog_seeded','true') ON CONFLICT(key) DO NOTHING");
     }
+    for(const [key,name,description] of [
+      ['wine-adega-do-vale','Vinho Adega do Vale suave · 750 ml','Vinho suave de 750 ml. Valor e disponibilidade sob consulta.'],
+      ['wine-quinta-do-morgado','Vinho Quinta do Morgado','Vinho Quinta do Morgado. Valor e disponibilidade sob consulta.']
+    ])await query(`INSERT INTO products(seed_key,name,description,price,category,period,image,badge,popular,active,extras,images,quote_only)
+      VALUES($1,$2,$3,0,'Bebidas','dinner','/assets/cha.png','Sob consulta',0,1,'[]','["/assets/cha.png"]',1)
+      ON CONFLICT(seed_key) DO NOTHING`,[key,name,description]);
     await query("INSERT INTO coupons(code,percent,active) VALUES('YUME10',10,1) ON CONFLICT(code) DO NOTHING");
   })().catch(error=>{initialization=null;throw error;});
   return initialization;

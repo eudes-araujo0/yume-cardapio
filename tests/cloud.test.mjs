@@ -44,6 +44,16 @@ for(const [period,expected] of [['breakfast','breakfast'],['dinner','dinner'],['
     assert.ok(response.result.products.length>=90);
     assert.ok(response.result.products.some(product=>product.period==='breakfast')&&response.result.products.some(product=>product.period==='dinner'));
   }
+  if(period==='dinner'){
+    const quoteOnly=response.result.products.filter(product=>product.quoteOnly);
+    assert.equal(quoteOnly.length,2);
+    assert.ok(quoteOnly.every(product=>product.price===0));
+    const unavailable=await request('POST','/api/orders',{
+      customer:'Cliente Teste',phone:'81999999999',fulfillment:'pickup',payment:'Pix na entrega',
+      items:[{productId:quoteOnly[0].id,qty:1,extras:[],note:''}]
+    });
+    assert.equal(unavailable.status,409);
+  }
 }
 response=await request('POST','/api/orders',{customer:'Fora do horário',phone:'81999999999',fulfillment:'pickup',payment:'Pix na entrega',items:[]});
 assert.equal(response.status,409);
