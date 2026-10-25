@@ -1,11 +1,12 @@
 // InfinitePay Checkout Integrado. Credentials belong only in server environment variables.
 const endpoint = 'https://api.checkout.infinitepay.io';
 const apiKey = process.env.INFINITEPAY_API_KEY?.trim() || '';
-const handle = process.env.INFINITEPAY_HANDLE?.trim().replace(/^\$/,'') || '';
+const defaultHandle = process.env.INFINITEPAY_HANDLE?.trim().replace(/^\$/,'') || '';
 const publicBase = process.env.PUBLIC_BASE_URL?.trim().replace(/\/$/,'') || '';
 
-export const infinitePayConfigured = Boolean(apiKey && handle && /^https:\/\//.test(publicBase));
-export const infinitePayVerificationConfigured = Boolean(apiKey && handle);
+export const infinitePayReady = handle => Boolean(apiKey && String(handle || defaultHandle).trim() && /^https:\/\//.test(publicBase));
+export const infinitePayConfigured = infinitePayReady(defaultHandle);
+export const infinitePayVerificationConfigured = Boolean(apiKey);
 
 async function request(route, payload) {
   const controller = new AbortController();
@@ -23,8 +24,9 @@ async function request(route, payload) {
   } finally { clearTimeout(timer); }
 }
 
-export async function createInfinitePayLink(order) {
-  if (!infinitePayConfigured) throw new Error('InfinitePay ainda não configurada.');
+export async function createInfinitePayLink(order, configuredHandle = defaultHandle) {
+  const handle = String(configuredHandle || defaultHandle).trim().replace(/^\$/,'');
+  if (!infinitePayReady(handle)) throw new Error('InfinitePay ainda não configurada.');
   const payload = {
     ...(apiKey ? {} : {handle}),
     order_nsu: order.payment_nsu,
@@ -42,8 +44,9 @@ export async function createInfinitePayLink(order) {
   return {url,raw:result};
 }
 
-export async function verifyInfinitePay(order,transactionNsu,slug) {
-  if (!infinitePayVerificationConfigured) throw new Error('Verificação InfinitePay requer InfiniteTag e API Key no servidor.');
+export async function verifyInfinitePay(order,transactionNsu,slug,configuredHandle = defaultHandle) {
+  const handle = String(configuredHandle || defaultHandle).trim().replace(/^\$/,'');
+  if (!infinitePayVerificationConfigured || !handle) throw new Error('Verificação InfinitePay requer InfiniteTag e API Key no servidor.');
   if (!transactionNsu || !slug) throw new Error('Dados insuficientes para conferir o pagamento.');
   const data = await request('/payment_check',{handle,order_nsu:order.payment_nsu,transaction_nsu:transactionNsu,slug});
   return {paid:data.paid===true && Number(data.amount)===Number(order.total),data};

@@ -66,13 +66,13 @@ for(const [period,expected] of [['breakfast','breakfast'],['dinner','dinner'],['
     assert.equal(quoteOnly.length,2);
     assert.ok(quoteOnly.every(product=>product.price===0));
     const unavailable=await request('POST','/api/orders',{
-      customer:'Cliente Teste',phone:'81999999999',fulfillment:'pickup',payment:'Pix na entrega',
+      customer:'Cliente Teste',phone:'81999999999',fulfillment:'pickup',payment:'Dinheiro na entrega',
       items:[{productId:quoteOnly[0].id,qty:1,extras:[],note:''}]
     });
     assert.equal(unavailable.status,409);
   }
 }
-response=await request('POST','/api/orders',{customer:'Fora do horário',phone:'81999999999',fulfillment:'pickup',payment:'Pix na entrega',items:[]});
+response=await request('POST','/api/orders',{customer:'Fora do horário',phone:'81999999999',fulfillment:'pickup',payment:'Dinheiro na entrega',items:[]});
 assert.equal(response.status,409);
 
 await request('PUT','/api/admin/settings',{periodOverride:'breakfast'},cookie);
@@ -80,7 +80,7 @@ const breakfast=(await request('GET','/api/bootstrap')).result.products.find(pro
 assert.ok(breakfast);
 response=await request('POST','/api/orders',{
   customer:'Cliente Teste',phone:'81999999999',fulfillment:'pickup',address:'',reference:'',
-  payment:'Pix na entrega',notes:'Sem pimenta',items:[{productId:breakfast.id,qty:1,extras:[],note:'Quentinho'}]
+  payment:'Dinheiro na entrega',cashChangeFor:100,notes:'Sem pimenta',items:[{productId:breakfast.id,qty:1,extras:[],note:'Quentinho'}]
 });
 assert.equal(response.status,201,JSON.stringify(response.result));
 const {id,token}=response.result;
@@ -88,19 +88,25 @@ const {id,token}=response.result;
 response=await request('GET',`/api/orders/${id}?token=${token}`);
 assert.equal(response.status,200);
 assert.equal(response.result.order.kitchen.status,'awaiting_printer');
+assert.equal(response.result.order.status,'preparing');
+assert.equal(response.result.order.cash_change_for,10000);
 
 response=await request('POST','/api/admin/prints/claim',{printerName:'Impressora teste 80 mm',width:'80'},cookie);
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal(response.result.job.order_id,id);
 assert.ok(response.result.receipt.lines.some(line=>line.text.includes(breakfast.name)));
+assert.ok(response.result.receipt.lines.some(line=>line.text.includes('Troco para')));
 const jobId=response.result.job.id;
 response=await request('POST',`/api/admin/prints/${jobId}/complete`,{success:true},cookie);
 assert.equal(response.status,200);
 assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.kitchen.status,'printed');
 
-response=await request('PATCH',`/api/admin/orders/${id}/status`,{status:'preparing'},cookie);
+response=await request('PATCH',`/api/admin/orders/${id}/status`,{status:'ready'},cookie);
 assert.equal(response.status,200);
-assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.status,'preparing');
+assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.status,'ready');
+response=await request('PATCH',`/api/admin/orders/${id}/status`,{status:'delivered'},cookie);
+assert.equal(response.status,200);
+assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.status,'delivered');
 
 response=await request('POST',`/api/admin/orders/${id}/reprint`,{},cookie);
 assert.equal(response.status,201);
@@ -117,6 +123,19 @@ assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`))
 response=await request('POST','/api/payments/demo/confirm',{id:demo.id,token:demo.token});
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.kitchen.status,'awaiting_printer');
+assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.status,'preparing');
+
+response=await request('POST','/api/orders',{
+  customer:'Entrega Teste',phone:'81999999999',fulfillment:'delivery',address:'Rua da Paz, 100, Centro',reference:'',
+  payment:'Dinheiro na entrega',cashChangeFor:0,notes:'',items:[{productId:breakfast.id,qty:1,extras:[],note:''}]
+});
+assert.equal(response.status,201,JSON.stringify(response.result));
+const delivery=response.result;
+response=await request('PATCH',`/api/admin/orders/${delivery.id}/status`,{status:'on_the_way'},cookie);
+assert.equal(response.status,200);
+assert.ok((await request('GET',`/api/orders/${delivery.id}?token=${delivery.token}`)).result.order.dispatched_at);
+await query('UPDATE orders SET dispatched_at=$1 WHERE id=$2',[new Date(Date.now()-181000).toISOString(),delivery.id]);
+assert.equal((await request('GET',`/api/orders/${delivery.id}?token=${delivery.token}`)).result.order.status,'delivered');
 
 response=await request('GET','/download-app');
 assert.equal(response.status,302);

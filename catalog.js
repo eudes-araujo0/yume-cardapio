@@ -1,8 +1,9 @@
 // Preços japoneses: CARDÁPIO YUME.pdf recebido do restaurante.
 // Quatro preços regionais sem valor na referência são provisórios e editáveis no painel.
+import { productPhoto } from './product-photos.js';
 const A='/assets/';
 const make=(name,description,price,category,period,image,badge='',popular=false,images=null,extras=[])=>
-  ({name,description,price:Math.round(price*100),category,period,image:A+image,badge,popular:popular?1:0,active:1,images:images?images.map(x=>A+x):[A+image],extras});
+  ({name,description,price:Math.round(price*100),category,period,image:productPhoto(name)||A+image,badge,popular:popular?1:0,active:1,images:productPhoto(name)?[productPhoto(name)]:images?images.map(x=>A+x):[A+image],extras});
 
 const breakfast=[
   make('Cuscuz recheado de calabresa','Cuscuz amarelinho no vapor, generosamente recheado com calabresa. Sabor regional para começar o dia.',15,'Cuscuz & regionais','breakfast','cuscuz-recheado-1.jpeg','Foto ilustrativa',true,['cuscuz-recheado-1.jpeg','cuscuz-recheado-2.jpeg']),

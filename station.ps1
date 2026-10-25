@@ -20,11 +20,13 @@ $script:authenticated = $false
 $script:printerReady = $false
 $script:orders = @()
 $script:lastOrders = ''
+$script:stationSettingsPath = Join-Path $appRoot 'station-settings.json'
+$script:savedStation = if (Test-Path -LiteralPath $script:stationSettingsPath) { try { Get-Content -LiteralPath $script:stationSettingsPath -Raw | ConvertFrom-Json } catch { $null } } else { $null }
 $font = [System.Drawing.Font]::new('Segoe UI', [single]10)
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Yume Estação · Pedidos e Impressão'
-$form.Size = [System.Drawing.Size]::new(900, 755)
-$form.MinimumSize = [System.Drawing.Size]::new(900, 755)
+$form.Size = [System.Drawing.Size]::new(900, 790)
+$form.MinimumSize = [System.Drawing.Size]::new(900, 790)
 $form.StartPosition = 'CenterScreen'
 $form.BackColor = [System.Drawing.Color]::FromArgb(247, 247, 243)
 $form.Font = $font
@@ -87,6 +89,9 @@ $paper = Combo 560 205 100
 [void]$paper.Items.Add('58 mm')
 [void]$paper.Items.Add('50 mm')
 $paper.SelectedIndex = 0
+if ($script:savedStation -and $script:savedStation.width -in @(50,58,80)) {
+  $paper.SelectedItem = "$($script:savedStation.width) mm"
+}
 $connect = Button 'Conectar e salvar' 676 202 186
 $status = Label $(if ($script:cloudMode) { 'Conecte ao painel online para consultar pedidos.' } else { 'Servidor local ativo. Entre com a senha para consultar pedidos.' }) 24 255 830 30
 $status.ForeColor = [System.Drawing.Color]::FromArgb(58, 100, 68)
@@ -108,10 +113,13 @@ $receipt.ReadOnly = $true
 $receipt.ScrollBars = 'Vertical'
 $receipt.Font = [System.Drawing.Font]::new('Consolas', [single]9)
 $form.Controls.Add($receipt)
-$orderInfo = Label 'Selecione um pedido para ver pagamento, cozinha e próxima etapa.' 24 626 830 24
-$advance = Button 'Avançar etapa do pedido' 24 653 235
+$orderInfo = Label 'Selecione um pedido para ver pagamento, cozinha e próxima etapa.' 24 619 830 44
+$advance = Button 'Avançar etapa do pedido' 24 671 235
 $advance.Enabled = $false
-Label 'Prévia textual. Veja a versão com logo em Impressão → Ver comanda, no painel.' 280 661 580 22 | Out-Null
+$reprint = Button 'Reimprimir pedido' 270 671 170
+$reprint.Enabled = $false
+$testPrint = Button 'Testar impressão' 451 671 160
+Label 'Prévia textual. Veja a versão com logo em Impressão → Ver comanda, no painel.' 24 718 750 22 | Out-Null
 
 function Show-Error($message) { $status.Text = $message; $status.ForeColor = [System.Drawing.Color]::Firebrick }
 function Get-Orders {
@@ -127,7 +135,19 @@ function Get-Orders {
       $selectedId = if ($orderList.SelectedIndex -ge 0) { $script:orders[$orderList.SelectedIndex].id } else { $null }
       $script:orders = @($data.orders)
       $orderList.Items.Clear()
-      foreach ($order in $script:orders) { [void]$orderList.Items.Add("$($order.code)  $($order.customer)  |  $($order.status)") }
+      foreach ($order in $script:orders) {
+        $stage = switch ($order.status) {
+          'awaiting_payment' { 'Aguardando pagamento' }
+          'received' { 'Recebido' }
+          'preparing' { 'Em preparo' }
+          'ready' { 'Pronto para retirada' }
+          'on_the_way' { 'Saiu para entrega' }
+          'delivered' { if ($order.fulfillment -eq 'pickup') { 'Retirado' } else { 'Entregue' } }
+          'cancelled' { 'Cancelado' }
+          default { [string]$order.status }
+        }
+        [void]$orderList.Items.Add("$($order.code)  $($order.customer)  |  $stage")
+      }
       $script:lastOrders = $fingerprint
       if ($selectedId) { for ($i=0; $i -lt $script:orders.Count; $i++) { if ($script:orders[$i].id -eq $selectedId) { $orderList.SelectedIndex = $i; break } } }
       elseif ($script:orders.Count) { $orderList.SelectedIndex = 0 }
@@ -138,7 +158,13 @@ function Find-Printers {
   $printers.Items.Clear()
   try {
     foreach ($printer in @(Get-Printer -ErrorAction Stop | Sort-Object Name)) { [void]$printers.Items.Add($printer.Name) }
-    if ($printers.Items.Count) { $printers.SelectedIndex = 0; $status.Text = "$($printers.Items.Count) impressora(s) encontrada(s)." }
+    if ($printers.Items.Count) {
+      $printers.SelectedIndex = 0
+      if ($script:savedStation -and $script:savedStation.printer) {
+        for ($i=0; $i -lt $printers.Items.Count; $i++) { if ([string]$printers.Items[$i] -eq [string]$script:savedStation.printer) { $printers.SelectedIndex = $i; break } }
+      }
+      $status.Text = "$($printers.Items.Count) impressora(s) encontrada(s)."
+    }
     else { $status.Text = 'Nenhuma impressora instalada. A fila ficará pendente.' }
   } catch { Show-Error "Não foi possível consultar as impressoras: $($_.Exception.Message)" }
 }
@@ -157,8 +183,20 @@ function Process-CloudPrint {
     $claim.receipt | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $receiptPath -Encoding UTF8
     $printScript = Join-Path $appRoot 'print-job.ps1'
     $printWidth = if ($claim.job.kind -eq 'teste') { [int]$claim.receipt.width } else { [int]$width }
-    $printOutput = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $printScript -Path $receiptPath -PrinterName $printerName -WidthMm $printWidth 2>&1 | Out-String
-    $printCode = $LASTEXITCODE
+    $quote = { param($value) "'" + ([string]$value).Replace("'", "''") + "'" }
+    $printCommand = '& ' + (& $quote $printScript) + ' -Path ' + (& $quote $receiptPath) + ' -PrinterName ' + (& $quote $printerName) + ' -WidthMm ' + $printWidth
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($printCommand))
+    $start = [System.Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($start)
+    $printOutput = $process.StandardOutput.ReadToEnd() + $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    $printCode = $process.ExitCode
+    $process.Dispose()
     $complete = @{ success=($printCode -eq 0); printerUnavailable=($printCode -eq 3); error=([string]$printOutput).Trim() } | ConvertTo-Json -Compress
     Invoke-RestMethod -Uri "$script:base/api/admin/prints/$($claim.job.id)/complete" -Method Post -Body $complete -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
     if ($printCode -eq 0) { $status.Text = if ($claim.job.kind -eq 'teste') { "Comanda de teste enviada para $printerName." } else { "Comanda do pedido #$($claim.job.order_id) enviada para $printerName." } }
@@ -167,6 +205,23 @@ function Process-CloudPrint {
     Get-Orders
   } catch { Show-Error "Falha ao sincronizar a fila: $($_.Exception.Message)" }
   finally { if ($receiptPath -and (Test-Path -LiteralPath $receiptPath)) { Remove-Item -LiteralPath $receiptPath -Force } }
+}
+
+function Connect-Printer {
+  if (-not $script:authenticated) { Show-Error 'Entre com a senha antes de conectar a impressora.'; return }
+  if ($printers.SelectedIndex -lt 0) { Show-Error 'Selecione uma impressora instalada no Windows.'; return }
+  try {
+    $width = ($paper.SelectedItem -split ' ')[0]
+    $printerName = [string]$printers.SelectedItem
+    $payload = @{ printMode='windows'; printerName=$printerName; receiptWidth=$width } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Uri "$script:base/api/admin/settings" -Method Put -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
+    @{ printer=$printerName; width=[int]$width } | ConvertTo-Json -Compress | Set-Content -LiteralPath $script:stationSettingsPath -Encoding UTF8
+    $script:savedStation = @{ printer=$printerName; width=[int]$width }
+    $script:printerReady = $true
+    $status.Text = "Conectada: $printerName · papel $width mm. Comandas novas serão impressas automaticamente."
+    Get-Orders
+    Process-CloudPrint
+  } catch { Show-Error "Não foi possível conectar a impressora: $($_.Exception.Message)" }
 }
 
 $openPanel.Add_Click({ Start-Process "$script:base/admin" })
@@ -179,22 +234,13 @@ $login.Add_Click({
     Invoke-RestMethod -Uri "$script:base/api/admin/login" -Method Post -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
     $script:authenticated = $true
     $password.Clear()
-    $status.Text = 'Conectado ao painel. Selecione a impressora e salve a configuração.'
+    $status.Text = 'Conectado ao painel.'
     Get-Orders
+    if ($script:savedStation -and [string]$printers.SelectedItem -eq [string]$script:savedStation.printer) { Connect-Printer }
+    else { $status.Text = 'Selecione a impressora uma vez. Nas próximas aberturas, bastará sua senha.' }
   } catch { Show-Error 'Senha inválida ou servidor indisponível.' }
 })
-$connect.Add_Click({
-  if (-not $script:authenticated) { Show-Error 'Entre com a senha antes de conectar a impressora.'; return }
-  if ($printers.SelectedIndex -lt 0) { Show-Error 'Selecione uma impressora instalada no Windows.'; return }
-  try {
-    $width = ($paper.SelectedItem -split ' ')[0]
-    $payload = @{ printMode='windows'; printerName=[string]$printers.SelectedItem; receiptWidth=$width } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Uri "$script:base/api/admin/settings" -Method Put -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
-    $script:printerReady = $true
-    $status.Text = "Impressora $($printers.SelectedItem) conectada · papel $width mm. A fila será processada automaticamente."
-    Get-Orders
-  } catch { Show-Error "Não foi possível salvar a impressora: $($_.Exception.Message)" }
-})
+$connect.Add_Click({ Connect-Printer })
 $orderList.Add_SelectedIndexChanged({
   if ($orderList.SelectedIndex -lt 0 -or -not $script:authenticated) { return }
   try {
@@ -203,22 +249,27 @@ $orderList.Add_SelectedIndexChanged({
     $width = ($paper.SelectedItem -split ' ')[0]
     $receipt.Text = (Invoke-WebRequest -Uri "$script:base/api/admin/orders/$id/receipt?width=$width" -WebSession $script:session -TimeoutSec $script:requestTimeout -UseBasicParsing).Content
     $orderInfo.Text = "Pagamento: $($order.payment) · $($order.payment_status)   |   Cozinha: $($order.kitchen.status)"
+    if ($order.payment -eq 'Dinheiro na entrega') {
+      if ($order.cash_change_for -gt 0) { $orderInfo.Text += "   |   Troco para R$ $([math]::Round($order.cash_change_for / 100,2))" }
+      else { $orderInfo.Text += '   |   Sem troco' }
+    }
     $next = switch ($order.status) {
       'received' { 'preparing' }
-      'preparing' { 'ready' }
-      'ready' { if ($order.fulfillment -eq 'delivery') { 'on_the_way' } else { 'delivered' } }
-      'on_the_way' { 'delivered' }
+      'preparing' { if ($order.fulfillment -eq 'delivery') { 'on_the_way' } else { 'ready' } }
+      'ready' { 'delivered' }
       default { '' }
     }
     $advance.Tag = $next
     $advance.Enabled = [bool]$next
     $advance.Text = switch ($next) {
       'preparing' { 'Iniciar preparo' }
-      'ready' { 'Marcar pronto' }
+      'ready' { 'Pronto para retirada' }
       'on_the_way' { 'Saiu para entrega' }
-      'delivered' { 'Marcar entregue' }
+      'delivered' { 'Marcar retirado' }
       default { 'Pedido finalizado' }
     }
+    $reprint.Enabled = $order.status -ne 'awaiting_payment'
+    $script:selectedInfo = $orderInfo.Text
   } catch { $receipt.Text = "Não foi possível carregar a comanda: $($_.Exception.Message)" }
 })
 $advance.Add_Click({
@@ -231,12 +282,49 @@ $advance.Add_Click({
     Get-Orders
   } catch { Show-Error "Não foi possível avançar o pedido: $($_.Exception.Message)" }
 })
+$reprint.Add_Click({
+  if (-not $script:authenticated -or $orderList.SelectedIndex -lt 0) { return }
+  try {
+    $id = $script:orders[$orderList.SelectedIndex].id
+    Invoke-RestMethod -Uri "$script:base/api/admin/orders/$id/reprint" -Method Post -Body '{}' -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
+    $status.Text = "Reimpressão do pedido #$id adicionada à fila."
+    Process-CloudPrint
+    Get-Orders
+  } catch { Show-Error "Não foi possível reimprimir: $($_.Exception.Message)" }
+})
+$testPrint.Add_Click({
+  if (-not $script:authenticated) { Show-Error 'Entre com a senha para testar a impressão.'; return }
+  try {
+    $width = ($paper.SelectedItem -split ' ')[0]
+    $sample = Invoke-RestMethod -Uri "$script:base/api/admin/receipt/sample?width=$width" -WebSession $script:session -TimeoutSec $script:requestTimeout
+    $payload = @{ width=[string]$width; sampleAt=$sample.sampleAt } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Uri "$script:base/api/admin/prints/test" -Method Post -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
+    $status.Text = 'Comanda de exemplo adicionada à fila de impressão.'
+    Process-CloudPrint
+    Get-Orders
+  } catch { Show-Error "Não foi possível testar a impressão: $($_.Exception.Message)" }
+})
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 5000
 $timer.Add_Tick({ Get-Orders; Process-CloudPrint })
 $timer.Start()
+$countdownTimer = [System.Windows.Forms.Timer]::new()
+$countdownTimer.Interval = 1000
+$countdownTimer.Add_Tick({
+  if ($orderList.SelectedIndex -lt 0 -or -not $script:orders.Count) { return }
+  $selected = $script:orders[$orderList.SelectedIndex]
+  if ($selected.status -ne 'on_the_way' -or -not $selected.dispatched_at) { return }
+  try {
+    $deadline = [datetime]::Parse($selected.dispatched_at).ToUniversalTime().AddMinutes(3)
+    $remaining = [math]::Max(0,[math]::Ceiling(($deadline-[datetime]::UtcNow).TotalSeconds))
+    $clock = '{0:00}:{1:00}' -f [math]::Floor($remaining / 60),($remaining % 60)
+    $orderInfo.Text = "$script:selectedInfo`nConclusão automática da entrega em $clock"
+  } catch { }
+})
+$countdownTimer.Start()
 Find-Printers
 [void]$form.ShowDialog()
 $timer.Stop()
+$countdownTimer.Stop()
 if ($profile.Image) { $profile.Image.Dispose() }
 $form.Dispose()

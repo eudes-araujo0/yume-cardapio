@@ -49,6 +49,12 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
     if (order.reference) field('Referência', order.reference);
   }
   field('Pagamento', order.payment);
+  if(order.payment==='Dinheiro na entrega'){
+    if(Number(order.cash_change_for)>0){
+      field('Troco para',money(order.cash_change_for));
+      field('Levar troco',money(order.cash_change_due));
+    }else field('Troco','Não precisa');
+  }
   rule();
   add('ITENS DO PEDIDO', 'section');
   for (const item of order.items) {
@@ -84,7 +90,7 @@ export function sampleOrder(createdAt = new Date().toISOString()) {
     code: '#EXEMPLO', created_at: createdAt, period: 'dinner',
     customer: 'Ana Silva', phone: '(11) 99999-9999', fulfillment: 'delivery',
     address: 'Rua das Flores, 120 · Centro', reference: 'Portaria, bloco A',
-    payment: 'Pix na entrega', notes: 'Enviar talheres para duas pessoas.',
+    payment: 'Dinheiro na entrega', cash_change_for: 15000, cash_change_due: 2020, notes: 'Enviar talheres para duas pessoas.',
     subtotal: 13280, discount: 1000, delivery_fee: 700, total: 12980,
     items: [
       { qty: 1, name: 'Combinado Yume 20 peças', lineTotal: 8990, extras: [{ name: 'Shoyu extra' }], note: 'Sem wasabi.' },

@@ -2,7 +2,7 @@ import { randomBytes,createHmac,timingSafeEqual } from 'node:crypto';
 import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { buildReceipt,receiptText,sampleOrder } from '../receipt.js';
-import { infinitePayConfigured,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
+import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 
 const now=()=>new Date().toISOString();
 const clean=value=>String(value??'').trim();
@@ -52,10 +52,15 @@ async function latestOrders(){
   const byOrder=new Map(jobs.map(job=>[job.order_id,{status:job.status,sentAt:job.printed_at||''}]));
   return rows.map(row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}}));
 }
+async function finalizeDueDeliveries(){
+  const stamp=now();
+  const rows=await query("UPDATE orders SET status='delivered',updated_at=$1 WHERE status='on_the_way' AND fulfillment='delivery' AND dispatched_at<>'' AND dispatched_at<=$2 RETURNING id",[stamp,new Date(Date.now()-180000).toISOString()]);
+  for(const row of rows)await event(row.id,'auto_delivered','Entrega concluída automaticamente após 3 minutos.');
+}
 async function markPaymentPaid(order,transactionNsu,slug){
   const stamp=now();
   const rows=await query(`WITH updated AS (
-    UPDATE orders SET payment_status='paid',status='received',transaction_nsu=$1,payment_slug=$2,updated_at=$3
+    UPDATE orders SET payment_status='paid',status='preparing',transaction_nsu=$1,payment_slug=$2,updated_at=$3
     WHERE id=$4 AND payment_status='pending' RETURNING id
   ), print AS (
     INSERT INTO print_jobs(order_id,kind,status,created_at)
@@ -76,7 +81,7 @@ async function publicRoutes(req,res,path,url){
     const products=shift.period==='closed'?
       await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
       await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
-    return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured,
+    return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured:infinitePayReady(current.infinitePayHandle),
       settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto'},products:products.map(productOut)});
   }
   if(req.method==='POST'&&path==='/api/coupon'){
@@ -87,8 +92,8 @@ async function publicRoutes(req,res,path,url){
     const input=await body(req),current=await settings(),shift=await service(current),period=shift.period;
     if(!shift.acceptingOrders)return fail(res,409,'Pedidos indisponíveis neste horário. Consulte a próxima abertura no cardápio.');
     const customer=clean(input.customer).slice(0,80),phone=clean(input.phone).replace(/\D/g,''),fulfillment=clean(input.fulfillment),address=clean(input.address).slice(0,180),reference=clean(input.reference).slice(0,100),payment=clean(input.payment).slice(0,40),notes=clean(input.notes).slice(0,350);
-    if(customer.length<2||phone.length<10||!['delivery','pickup'].includes(fulfillment)||!['Pix na entrega','Cartão na entrega','Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment))return fail(res,400,'Preencha nome, telefone, retirada ou entrega e pagamento.');
-    if(payment==='InfinitePay'&&!infinitePayConfigured)return fail(res,409,'InfinitePay aguarda a InfiniteTag da conta para ser ativada.');
+    if(customer.length<2||phone.length<10||!['delivery','pickup'].includes(fulfillment)||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test')return fail(res,400,'Preencha nome, telefone, retirada ou entrega e pagamento.');
+    if(payment==='InfinitePay'&&!infinitePayReady(current.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
     if(!Array.isArray(input.items)||!input.items.length||input.items.length>40)return fail(res,400,'Carrinho inválido.');
     const ids=[...new Set(input.items.map(item=>Number(item.productId)))];
@@ -110,11 +115,13 @@ async function publicRoutes(req,res,path,url){
     const coupon=coupons[0],discount=coupon?Math.round(subtotal*coupon.percent/100):0;
     const fee=fulfillment==='delivery'&&subtotal<Number(current.freeDeliveryAbove)?Number(current.deliveryFee):0;
     const total=subtotal-discount+fee,token=randomBytes(18).toString('hex'),stamp=now();
-    const online=payment==='InfinitePay'||payment==='InfinitePay Demo',status=online?'awaiting_payment':'received';
+    const cashChangeFor=payment==='Dinheiro na entrega'?Math.round(Number(input.cashChangeFor||0)*100):0;
+    if(payment==='Dinheiro na entrega'&&(!Number.isSafeInteger(cashChangeFor)||cashChangeFor<0||cashChangeFor>10000000||cashChangeFor>0&&cashChangeFor<total))return fail(res,400,'Informe um valor para troco igual ou maior que o total.');
+    const online=payment==='InfinitePay'||payment==='InfinitePay Demo',status=online?'awaiting_payment':'preparing';
     const paymentStatus=payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery';
     const rows=await query(`WITH new_order AS (
-      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18) RETURNING id
+      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$21,$22) RETURNING id
     ), print AS (
       INSERT INTO print_jobs(order_id,kind,status,created_at)
       SELECT id,'pedido','awaiting_printer',$17 FROM new_order WHERE $19::boolean=false RETURNING id
@@ -122,7 +129,7 @@ async function publicRoutes(req,res,path,url){
       INSERT INTO events(order_id,event,detail,created_at)
       SELECT id,'created',$20,$17 FROM new_order RETURNING id
     ) SELECT id FROM new_order`,
-      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':'Pedido recebido pelo site.']);
+      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':'Pedido recebido e preparo iniciado.',cashChangeFor,Math.max(0,cashChangeFor-total)]);
     const id=rows[0].id,code='#'+String(id).padStart(4,'0');
     if(payment==='InfinitePay Demo')return send(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
     if(payment==='InfinitePay'){
@@ -130,7 +137,7 @@ async function publicRoutes(req,res,path,url){
       await query('UPDATE orders SET payment_nsu=$1 WHERE id=$2',[paymentNsu,id]);
       try{
         const order=(await query('SELECT * FROM orders WHERE id=$1',[id]))[0];
-        const link=await createInfinitePayLink(orderOut(order,true));
+        const link=await createInfinitePayLink(orderOut(order,true),current.infinitePayHandle);
         await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,id]);
         await event(id,'payment_link','Link InfinitePay criado.');
         return send(res,201,{id,token,code,paymentUrl:link.url});
@@ -151,14 +158,14 @@ async function publicRoutes(req,res,path,url){
     if(['paid','demo_paid'].includes(order.payment_status))return send(res,200,{paid:true});
     if(order.payment==='InfinitePay Demo')return send(res,200,{paymentUrl:`/pagamento-demo?pedido=${order.id}&chave=${order.token}`});
     if(order.payment_url)return send(res,200,{paymentUrl:order.payment_url});
-    try{const link=await createInfinitePayLink(orderOut(order,true));await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,order.id]);await event(order.id,'payment_link','Link InfinitePay criado.');return send(res,200,{paymentUrl:link.url});}
+    try{const link=await createInfinitePayLink(orderOut(order,true),(await settings()).infinitePayHandle);await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,order.id]);await event(order.id,'payment_link','Link InfinitePay criado.');return send(res,200,{paymentUrl:link.url});}
     catch{return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}
   }
   if(req.method==='POST'&&path==='/api/payments/demo/confirm'){
     const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];
     if(!order||order.token!==input.token||order.payment!=='InfinitePay Demo')return fail(res,404,'Pedido não encontrado.');
     await query(`WITH updated AS (
-      UPDATE orders SET payment_status='demo_paid',status='received',updated_at=$1
+      UPDATE orders SET payment_status='demo_paid',status='preparing',updated_at=$1
       WHERE id=$2 AND payment_status='demo_pending' RETURNING id
     ), print AS (
       INSERT INTO print_jobs(order_id,kind,status,created_at)
@@ -172,14 +179,14 @@ async function publicRoutes(req,res,path,url){
   if(req.method==='POST'&&path==='/api/payments/verify'){
     const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];
     if(!order||order.token!==input.token||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
-    try{const result=await verifyInfinitePay(order,clean(input.transaction_nsu),clean(input.slug));if(result.paid)await markPaymentPaid(order,clean(input.transaction_nsu),clean(input.slug));return send(res,200,{paid:result.paid});}
+    try{const result=await verifyInfinitePay(order,clean(input.transaction_nsu),clean(input.slug),(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,clean(input.transaction_nsu),clean(input.slug));return send(res,200,{paid:result.paid});}
     catch{return fail(res,502,'Não foi possível verificar o pagamento agora.');}
   }
   if(req.method==='POST'&&path==='/api/payments/infinitepay/webhook'){
     const input=await body(req),nsu=clean(input.order_nsu||input.data?.order_nsu),transaction=clean(input.transaction_nsu||input.data?.transaction_nsu),slug=clean(input.slug||input.invoice_slug||input.data?.slug||input.data?.invoice_slug);
     const order=(await query('SELECT * FROM orders WHERE payment_nsu=$1',[nsu]))[0];
     if(!order||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
-    try{const result=await verifyInfinitePay(order,transaction,slug);if(result.paid)await markPaymentPaid(order,transaction,slug);return send(res,200,{ok:true});}
+    try{const result=await verifyInfinitePay(order,transaction,slug,(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,transaction,slug);return send(res,200,{ok:true});}
     catch{return fail(res,400,'Pagamento não verificado.');}
   }
   return null;
@@ -213,7 +220,7 @@ async function adminRoutes(req,res,path,url){
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
     return send(res,200,{orders,products:products.map(productOut),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
-      payment:{infinitePayConfigured},appDownloadAvailable:true,cloudMode:true,coupons,jobs,
+      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle)},appDownloadAvailable:true,cloudMode:true,coupons,jobs,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
       period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
   }
@@ -237,15 +244,16 @@ async function adminRoutes(req,res,path,url){
   const statusPath=path.match(/^\/api\/admin\/orders\/(\d+)\/status$/);
   if(req.method==='PATCH'&&statusPath){
     const input=await body(req),status=clean(input.status),id=Number(statusPath[1]);
-    if(!['received','preparing','ready','on_the_way','delivered','cancelled'].includes(status))return fail(res,400,'Status inválido.');
+    if(!['preparing','ready','on_the_way','delivered','cancelled'].includes(status))return fail(res,400,'Status inválido.');
     const order=(await query('SELECT * FROM orders WHERE id=$1',[id]))[0];
     if(!order)return fail(res,404,'Pedido não encontrado.');
     if(['InfinitePay','InfinitePay Demo'].includes(order.payment)&&!['paid','demo_paid'].includes(order.payment_status)&&status!=='cancelled')return fail(res,409,'Aguarde a confirmação do pagamento.');
     if(status===order.status)return send(res,200,{ok:true});
-    const next={received:['preparing'],preparing:['ready'],ready:[order.fulfillment==='delivery'?'on_the_way':'delivered'],on_the_way:['delivered']};
+    const next={received:['preparing'],preparing:[order.fulfillment==='delivery'?'on_the_way':'ready'],ready:['delivered']};
     if(status!=='cancelled'&&!next[order.status]?.includes(status))return fail(res,409,'Conclua a etapa atual antes de avançar o pedido.');
     if(status==='cancelled'&&['delivered','cancelled'].includes(order.status))return fail(res,409,'Este pedido já foi finalizado.');
-    const updated=await query('UPDATE orders SET status=$1,updated_at=$2 WHERE id=$3 AND status=$4 RETURNING id',[status,now(),id,order.status]);
+    const stamp=now();
+    const updated=await query('UPDATE orders SET status=$1,dispatched_at=$2,updated_at=$3 WHERE id=$4 AND status=$5 RETURNING id',[status,status==='on_the_way'?stamp:order.dispatched_at||'',stamp,id,order.status]);
     if(!updated.length)return fail(res,409,'O pedido mudou. Atualize a página.');
     await event(id,'status',status);return send(res,200,{ok:true});
   }
@@ -287,7 +295,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,200,{printers:current.printerName?[current.printerName]:[],error:'Escolha a impressora física no aplicativo Windows.'});
   }
   if(req.method==='PUT'&&path==='/api/admin/settings'){
-    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth'];
+    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle'];
     const proposed={...await settings()},entries=[];
     for(const key of allowed){
       if(!(key in input))continue;
@@ -296,8 +304,9 @@ async function adminRoutes(req,res,path,url){
       if(key==='periodOverride'&&!['auto','breakfast','dinner','closed'].includes(value))return fail(res,400,'Período inválido.');
       if(key==='printMode'&&!['simulation','windows'].includes(value))return fail(res,400,'Modo de impressão inválido.');
       if(key==='receiptWidth'&&!['50','58','80'].includes(value))return fail(res,400,'Largura inválida.');
+      if(key==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(value.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
       if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
-      proposed[key]=value;entries.push([key,value]);
+      proposed[key]=key==='infinitePayHandle'?value.replace(/^\$/,''):value;entries.push([key,proposed[key]]);
     }
     if(!(proposed.breakfastStart<proposed.breakfastEnd&&proposed.holidayBreakfastStart<proposed.holidayBreakfastEnd&&proposed.dinnerStart<proposed.dinnerEnd&&proposed.breakfastEnd<=proposed.dinnerStart&&proposed.holidayBreakfastEnd<=proposed.dinnerStart))return fail(res,400,'Os horários devem estar em ordem, sem sobreposição.');
     if(entries.length){
@@ -370,6 +379,7 @@ export default async function handleCloudApi(req,res){
     }
     if(!path.startsWith('/api/'))return fail(res,404,'Rota não encontrada.');
     await ensureDatabase();
+    await finalizeDueDeliveries();
     const result=await publicRoutes(req,res,path,url);
     if(result!==null)return result;
     const admin=await adminRoutes(req,res,path,url);

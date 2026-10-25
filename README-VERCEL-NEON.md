@@ -5,15 +5,15 @@ Esta pasta já contém a API para funções Node da Vercel, banco PostgreSQL na 
 ## Publicar
 
 1. Crie um projeto Neon e copie a **connection string** PostgreSQL com SSL. Crie um projeto Vercel apontando para esta pasta como **Root Directory** (`outputs/yume-demo`, se o repositório incluir a pasta pai). Use o preset **Other**. O arquivo `vercel.json` define as rotas.
-2. Em **Environment Variables** do projeto Vercel, configure `DATABASE_URL`, `YUME_ADMIN_PASSWORD`, `YUME_SESSION_SECRET` e `PUBLIC_BASE_URL`. Use a URL HTTPS final do site em `PUBLIC_BASE_URL`, sem barra final. Gere uma senha e um segredo novos; a senha `yume2026` serve apenas para a demonstração local.
+2. Em **Environment Variables** do projeto Vercel, configure `DATABASE_URL`, `YUME_ADMIN_PASSWORD`, `YUME_SESSION_SECRET` e `PUBLIC_BASE_URL`. Use a URL HTTPS final do site em `PUBLIC_BASE_URL`, sem barra final. Gere um segredo novo para a sessão.
 3. Faça o deploy. Na primeira chamada à API, as tabelas, os produtos e as configurações iniciais são criados. Abra `/admin`, entre com a senha escolhida e confira **Horários**, **Cardápio**, **Pedidos** e **Impressão**. Altere os valores provisórios antes de vender.
-4. No painel, baixe **Yume Estação Online**. Extraia o ZIP em um computador Windows com a impressora instalada, abra `Conectar Yume Online.cmd`, informe a URL HTTPS do site, entre com a senha do painel e escolha impressora e papel de 80, 58 ou 50 mm. Mantenha a estação aberta para processar a fila.
+4. No painel, baixe **Yume Estação Online**. Extraia o ZIP em um computador Windows com a impressora instalada e abra `Yume Estação.exe`. Informe a senha do painel. Na primeira execução, escolha impressora e papel de 80, 58 ou 50 mm; a estação salva essa escolha para as próximas aberturas. Mantenha a janela aberta para processar a fila.
 
 Sem a estação conectada, os pedidos pagos ou com pagamento na entrega permanecem **Aguardando impressora** no banco e no painel. A estação busca a fila a cada 5 segundos, envia a comanda ao spooler do Windows e informa o resultado à API. Se uma tentativa ficar interrompida, o painel exige revisão antes da reimpressão, pois o Windows pode já ter aceitado o trabalho. O status **Enviado** confirma o envio ao spooler, não a saída física do papel.
 
 ## Pagamentos
 
-`INFINITEPAY_HANDLE` (InfiniteTag) e `INFINITEPAY_API_KEY` são opcionais por enquanto. Sem elas, o checkout mostra apenas o fluxo de teste da InfinitePay, claramente identificado como simulação, além de pagamento na entrega. Após configurar a conta real, teste link, retorno e confirmação antes de atender clientes. O webhook público fica em `/api/payments/infinitepay/webhook`. A comanda de pedidos com pagamento online só entra na fila após a verificação do pagamento.
+A InfiniteTag `eudes-junior12` é editável em **Painel > Pagamentos**. Para ativar o checkout online, habilite Checkout Integrado na conta InfinitePay e cadastre `INFINITEPAY_API_KEY` nas variáveis de produção da Vercel. A chave nunca é enviada ao navegador nem salva no painel. Até lá, o cliente só pode escolher dinheiro na entrega ou retirada. O webhook público fica em `/api/payments/infinitepay/webhook`; confirmação verificada inicia preparo e envia a comanda. Para dinheiro, o preparo e a impressão começam na criação do pedido, e o valor de troco informado aparece na comanda.
 
 ## Horários
 
