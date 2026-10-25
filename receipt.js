@@ -59,9 +59,9 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
     add();
   }
   rule();
-  amount('Subtotal', order.subtotal);
-  if (Number(order.discount)) amount('Desconto', -order.discount);
-  if (Number(order.delivery_fee)) amount('Entrega', order.delivery_fee);
+  amount('Subtotal', order.subtotal, 'summary');
+  if (Number(order.discount)) amount('Desconto', -order.discount, 'summary');
+  if (Number(order.delivery_fee)) amount('Entrega', order.delivery_fee, 'summary');
   amount('TOTAL', order.total, 'total');
   if (order.notes) {
     rule();
@@ -79,9 +79,9 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
 
 export const receiptText = receipt => receipt.lines.map(line => line.text).join('\r\n') + '\r\n';
 
-export function sampleOrder() {
+export function sampleOrder(createdAt = new Date().toISOString()) {
   return {
-    code: '#EXEMPLO', created_at: new Date().toISOString(), period: 'dinner',
+    code: '#EXEMPLO', created_at: createdAt, period: 'dinner',
     customer: 'Ana Silva', phone: '(11) 99999-9999', fulfillment: 'delivery',
     address: 'Rua das Flores, 120 · Centro', reference: 'Portaria, bloco A',
     payment: 'Pix na entrega', notes: 'Enviar talheres para duas pessoas.',

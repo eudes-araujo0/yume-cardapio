@@ -33,6 +33,23 @@ assert.equal(response.status,200);
 const cookie=response.head['set-cookie'].split(';')[0];
 assert.ok(cookie.startsWith('yume_admin='));
 
+const sample=(await request('GET','/api/admin/receipt/sample?width=50',undefined,cookie)).result;
+assert.equal(sample.width,50);
+assert.equal((await request('POST','/api/admin/prints/test',{width:50,sampleAt:sample.sampleAt})).status,401);
+response=await request('POST','/api/admin/prints/test',{width:50,sampleAt:sample.sampleAt},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const testJobId=response.result.jobId;
+response=await request('POST','/api/admin/prints/claim',{printerName:'Impressora teste 80 mm',width:'80'},cookie);
+assert.equal(response.result.job.id,testJobId);
+assert.equal(response.result.job.kind,'teste');
+assert.deepEqual(response.result.receipt.lines,sample.lines);
+assert.equal(response.result.receipt.width,50);
+assert.equal((await request('POST',`/api/admin/prints/${testJobId}/complete`,{success:true},cookie)).status,200);
+const testDashboard=(await request('GET','/api/admin/dashboard',undefined,cookie)).result;
+assert.equal(testDashboard.orders.length,0);
+assert.equal(testDashboard.jobs[0].status,'printed');
+assert.equal(testDashboard.jobs[0].kind,'teste');
+
 for(const [period,expected] of [['breakfast','breakfast'],['dinner','dinner'],['closed','all']]){
   response=await request('PUT','/api/admin/settings',{periodOverride:period},cookie);
   assert.equal(response.status,200,JSON.stringify(response.result));

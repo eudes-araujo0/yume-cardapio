@@ -33,6 +33,7 @@ try {
   $document.DefaultPageSettings.PaperSize = [System.Drawing.Printing.PaperSize]::new("Yume ${WidthMm}mm", $paperWidth, $paperHeight)
 
   $monoSize = if ($WidthMm -eq 80) { 8.5 } elseif ($WidthMm -eq 58) { 7.5 } else { 7.0 }
+  $amountSize = if ($WidthMm -eq 80) { 8.0 } else { $monoSize }
   $fonts = @{
     body = [System.Drawing.Font]::new('Consolas', [single]$monoSize)
     rule = [System.Drawing.Font]::new('Consolas', [single]$monoSize)
@@ -42,9 +43,10 @@ try {
     tag = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)
     subtitle = [System.Drawing.Font]::new('Consolas', [single]($monoSize - 0.5))
     section = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)
+    summary = [System.Drawing.Font]::new('Consolas', [single]$amountSize, [System.Drawing.FontStyle]::Bold)
     brand = [System.Drawing.Font]::new('Segoe UI', [single]17, [System.Drawing.FontStyle]::Bold)
     order = [System.Drawing.Font]::new('Segoe UI', [single]12, [System.Drawing.FontStyle]::Bold)
-    total = [System.Drawing.Font]::new('Consolas', [single]($monoSize + 1), [System.Drawing.FontStyle]::Bold)
+    total = [System.Drawing.Font]::new('Consolas', [single]$amountSize, [System.Drawing.FontStyle]::Bold)
     footer = [System.Drawing.Font]::new('Consolas', [single]($monoSize - 0.5))
   }
   $ink = [System.Drawing.Brushes]::Black

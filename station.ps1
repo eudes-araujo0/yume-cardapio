@@ -156,11 +156,12 @@ function Process-CloudPrint {
     $receiptPath = Join-Path $env:TEMP "yume-comanda-$($claim.job.id)-$([guid]::NewGuid().ToString('N')).json"
     $claim.receipt | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $receiptPath -Encoding UTF8
     $printScript = Join-Path $appRoot 'print-job.ps1'
-    $printOutput = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $printScript -Path $receiptPath -PrinterName $printerName -WidthMm $width 2>&1 | Out-String
+    $printWidth = if ($claim.job.kind -eq 'teste') { [int]$claim.receipt.width } else { [int]$width }
+    $printOutput = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $printScript -Path $receiptPath -PrinterName $printerName -WidthMm $printWidth 2>&1 | Out-String
     $printCode = $LASTEXITCODE
     $complete = @{ success=($printCode -eq 0); printerUnavailable=($printCode -eq 3); error=([string]$printOutput).Trim() } | ConvertTo-Json -Compress
     Invoke-RestMethod -Uri "$script:base/api/admin/prints/$($claim.job.id)/complete" -Method Post -Body $complete -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
-    if ($printCode -eq 0) { $status.Text = "Comanda do pedido #$($claim.job.order_id) enviada para $printerName." }
+    if ($printCode -eq 0) { $status.Text = if ($claim.job.kind -eq 'teste') { "Comanda de teste enviada para $printerName." } else { "Comanda do pedido #$($claim.job.order_id) enviada para $printerName." } }
     elseif ($printCode -eq 3) { $status.Text = 'Impressora indisponível. A comanda continua pendente.' }
     else { Show-Error 'Falha na impressão. Confira a comanda e reenvie pelo painel.' }
     Get-Orders

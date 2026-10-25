@@ -20,7 +20,7 @@ const db = new DatabaseSync(path.join(dataDir, 'yume.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, price INTEGER NOT NULL, category TEXT NOT NULL, period TEXT NOT NULL, image TEXT NOT NULL, badge TEXT DEFAULT '', popular INTEGER DEFAULT 0, active INTEGER DEFAULT 1, extras TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, customer TEXT NOT NULL, phone TEXT NOT NULL, fulfillment TEXT NOT NULL, address TEXT NOT NULL, reference TEXT NOT NULL, payment TEXT NOT NULL, notes TEXT NOT NULL, period TEXT NOT NULL, status TEXT NOT NULL, items TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, delivery_fee INTEGER NOT NULL, total INTEGER NOT NULL, coupon TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS print_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0, printer TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT NOT NULL, printed_at TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS print_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0, printer TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT NOT NULL, printed_at TEXT DEFAULT '', receipt_width TEXT DEFAULT '', sample_at TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, percent INTEGER NOT NULL, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, event TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS special_dates (date TEXT PRIMARY KEY, name TEXT NOT N
 const productColumns=new Set(db.prepare('PRAGMA table_info(products)').all().map(x=>x.name));
 if(!productColumns.has('images'))db.exec("ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'");
 if(!productColumns.has('quote_only'))db.exec('ALTER TABLE products ADD COLUMN quote_only INTEGER DEFAULT 0');
+const printColumns=new Set(db.prepare('PRAGMA table_info(print_jobs)').all().map(x=>x.name));
+if(!printColumns.has('receipt_width'))db.exec("ALTER TABLE print_jobs ADD COLUMN receipt_width TEXT DEFAULT ''");
+if(!printColumns.has('sample_at'))db.exec("ALTER TABLE print_jobs ADD COLUMN sample_at TEXT DEFAULT ''");
 // Um processo interrompido não confirma se o Windows recebeu a comanda.
 // Exibir a ocorrência para revisão evita uma segunda via automática após uma queda.
 db.prepare("UPDATE print_jobs SET status='error',error='Impressão interrompida. Confira a impressora antes de tentar novamente.' WHERE status='printing'").run();
@@ -162,14 +165,15 @@ async function processPrintQueue(){
     const s=allSettings();
     const jobs=db.prepare("SELECT * FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id ASC LIMIT 10").all();
     for(const job of jobs){
-      const o=orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
+      const isTest=job.kind==='teste';
+      const o=isTest?sampleOrder(job.sample_at):orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
       if(!o)continue;
-      const receipt=buildReceipt(o,s.receiptWidth,job.kind==='reimpressao'?'Reimpressão':'Primeira via');
-      const receiptPath=path.join(receiptDir,`pedido-${o.id}-via-${job.id}.txt`);
-      const receiptJson=path.join(receiptDir,`pedido-${o.id}-via-${job.id}.json`);
+      const receipt=buildReceipt(o,isTest?job.receipt_width:s.receiptWidth,isTest?'Exemplo de impressão':job.kind==='reimpressao'?'Reimpressão':'Primeira via');
+      const receiptPath=path.join(receiptDir,`${isTest?'teste':'pedido-'+o.id}-via-${job.id}.txt`);
+      const receiptJson=path.join(receiptDir,`${isTest?'teste':'pedido-'+o.id}-via-${job.id}.json`);
       fs.writeFileSync(receiptPath,receiptText(receipt),'utf8');
       fs.writeFileSync(receiptJson,JSON.stringify(receipt),'utf8');
-      if(s.printMode==='simulation'){
+      if(s.printMode==='simulation'&&!isTest){
         db.prepare("UPDATE print_jobs SET status='simulated',attempts=attempts+1,error=? WHERE id=?").run('Modo de demonstração: comanda gerada, sem impressora física.',job.id);
         event(o.id,'print_simulated',String(job.id));
         continue;
@@ -182,13 +186,13 @@ async function processPrintQueue(){
       const result=await runPowerShell(path.join(root,'print-job.ps1'),['-Path',receiptJson,'-PrinterName',s.printerName,'-WidthMm',String(receipt.width)]);
       if(result.ok){
         db.prepare("UPDATE print_jobs SET status='printed',error='',printed_at=? WHERE id=?").run(now(),job.id);
-        event(o.id,'printed',s.printerName);
+        if(!isTest)event(o.id,'printed',s.printerName);
       } else if(result.code===3){
         db.prepare("UPDATE print_jobs SET status='awaiting_printer',attempts=MAX(0,attempts-1),error=? WHERE id=?").run('Impressora indisponível. A comanda ficará pendente até ela voltar.',job.id);
       } else {
         const retry=job.attempts+1<3;
         db.prepare('UPDATE print_jobs SET status=?,error=? WHERE id=?').run(retry?'pending':'error',result.error.slice(0,500),job.id);
-        event(o.id,retry?'print_retry':'print_error',result.error.slice(0,200));
+        if(!isTest)event(o.id,retry?'print_retry':'print_error',result.error.slice(0,200));
       }
     }
   } catch(e) { console.error('Falha na fila de impressão:',e); }
@@ -239,7 +243,7 @@ async function handle(req,res){
     if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
     if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
     if(req.method==='GET'&&p==='/api/admin/dashboard'){
-      const orders=latestOrders();const today=localStamp().date;const todayOrders=orders.filter(o=>localStamp(new Date(o.created_at)).date===today);const revenue=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).reduce((n,o)=>n+o.total,0);const count=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).length;const jobs=db.prepare('SELECT j.*,o.customer FROM print_jobs j JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,products:db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all().map(productOut),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured},appDownloadAvailable:fs.existsSync(appZip),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:orders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
+      const orders=latestOrders();const today=localStamp().date;const todayOrders=orders.filter(o=>localStamp(new Date(o.created_at)).date===today);const revenue=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).reduce((n,o)=>n+o.total,0);const count=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).length;const jobs=db.prepare('SELECT j.*,o.customer FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,products:db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all().map(productOut),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured},appDownloadAvailable:fs.existsSync(appZip),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:orders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
     }
     if(req.method==='GET'&&p==='/api/admin/calendar'){
       const ym=url.searchParams.get('month')||localStamp().date.slice(0,7);
@@ -262,7 +266,14 @@ async function handle(req,res){
     if(req.method==='POST'&&reprint){const id=Number(reprint[1]);const o=db.prepare('SELECT payment,payment_status FROM orders WHERE id=?').get(id);if(!o)return fail(res,404,'Pedido não encontrado.');if(['InfinitePay','InfinitePay Demo'].includes(o.payment)&&!['paid','demo_paid'].includes(o.payment_status))return fail(res,409,'Aguarde a confirmação do pagamento antes de imprimir.');return json(res,201,{jobId:enqueuePrint(id,'reimpressao')});}
     const receipt=p.match(/^\/api\/admin\/orders\/(\d+)\/receipt$/);
     if(req.method==='GET'&&receipt){const o=orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(Number(receipt[1])),true);if(!o)return fail(res,404,'Pedido não encontrado.');const r=buildReceipt(o,url.searchParams.get('width')||allSettings().receiptWidth,'Visualização');return url.searchParams.get('format')==='json'?json(res,200,r):text(res,200,receiptText(r));}
-    if(req.method==='GET'&&p==='/api/admin/receipt/sample'){const r=buildReceipt(sampleOrder(),url.searchParams.get('width')||allSettings().receiptWidth,'Exemplo de impressão');return json(res,200,r);}
+    if(req.method==='GET'&&p==='/api/admin/receipt/sample'){const order=sampleOrder(),r=buildReceipt(order,url.searchParams.get('width')||allSettings().receiptWidth,'Exemplo de impressão');return json(res,200,{...r,sampleAt:order.created_at});}
+    if(req.method==='POST'&&p==='/api/admin/prints/test'){
+      const b=await body(req),width=clean(b.width),sampleAt=clean(b.sampleAt),stamp=Date.parse(sampleAt);
+      if(!['50','58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
+      const result=db.prepare("INSERT INTO print_jobs(order_id,kind,status,receipt_width,sample_at,created_at) VALUES(0,'teste','pending',?,?,?)").run(width,new Date(stamp).toISOString(),now());
+      queueMicrotask(processPrintQueue);
+      return json(res,201,{jobId:Number(result.lastInsertRowid),status:'pending'});
+    }
     if(req.method==='GET'&&p==='/api/admin/export'){const csv=exportCsv();res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="yume-pedidos.csv"'});return res.end(csv);}
     if(req.method==='GET'&&p==='/api/admin/printers'){
       if(process.platform!=='win32')return json(res,200,{printers:[]});

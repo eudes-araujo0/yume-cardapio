@@ -206,7 +206,7 @@ async function adminRoutes(req,res,path,url){
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND claimed_at<$1",[new Date(Date.now()-3*60_000).toISOString()]);
     const [orders,products,current,specialDates,coupons,jobs]=await Promise.all([
       latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
-      query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer FROM print_jobs j JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80')
+      query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80')
     ]);
     const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
     const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
@@ -266,7 +266,16 @@ async function adminRoutes(req,res,path,url){
     res.setHeader('Content-Type','text/plain; charset=utf-8');
     return res.status(200).send(receiptText(content));
   }
-  if(req.method==='GET'&&path==='/api/admin/receipt/sample')return send(res,200,buildReceipt(sampleOrder(),url.searchParams.get('width')||(await settings()).receiptWidth,'Exemplo de impressão'));
+  if(req.method==='GET'&&path==='/api/admin/receipt/sample'){
+    const order=sampleOrder(),receipt=buildReceipt(order,url.searchParams.get('width')||(await settings()).receiptWidth,'Exemplo de impressão');
+    return send(res,200,{...receipt,sampleAt:order.created_at});
+  }
+  if(req.method==='POST'&&path==='/api/admin/prints/test'){
+    const input=await body(req),width=clean(input.width),sampleAt=clean(input.sampleAt),stamp=Date.parse(sampleAt);
+    if(!['50','58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
+    const jobs=await query("INSERT INTO print_jobs(order_id,kind,status,receipt_width,sample_at,created_at) VALUES(NULL,'teste','awaiting_printer',$1,$2,$3) RETURNING id",[width,new Date(stamp).toISOString(),now()]);
+    return send(res,201,{jobId:jobs[0].id,status:'awaiting_printer'});
+  }
   if(req.method==='GET'&&path==='/api/admin/export'){
     const orders=await query('SELECT * FROM orders ORDER BY id DESC');
     res.setHeader('Content-Type','text/csv; charset=utf-8');
@@ -327,16 +336,17 @@ async function adminRoutes(req,res,path,url){
     ) UPDATE print_jobs SET status='printing',attempts=attempts+1,printer=$1,claimed_at=$2,error=''
     WHERE id IN (SELECT id FROM candidate) RETURNING *`,[printerName,now()]);
     if(!jobs.length)return send(res,200,{job:null});
-    const job=jobs[0],order=orderOut((await query('SELECT * FROM orders WHERE id=$1',[job.order_id]))[0],true);
+    const job=jobs[0],isTest=job.kind==='teste';
+    const order=isTest?sampleOrder(job.sample_at):orderOut((await query('SELECT * FROM orders WHERE id=$1',[job.order_id]))[0],true);
     if(!order)return fail(res,404,'Pedido não encontrado para a comanda.');
-    return send(res,200,{job,receipt:buildReceipt(order,width,job.kind==='reimpressao'?'Reimpressão':'Primeira via')});
+    return send(res,200,{job,receipt:buildReceipt(order,isTest?job.receipt_width:width,isTest?'Exemplo de impressão':job.kind==='reimpressao'?'Reimpressão':'Primeira via')});
   }
   const finish=path.match(/^\/api\/admin\/prints\/(\d+)\/complete$/);
   if(req.method==='POST'&&finish){
     const input=await body(req),id=Number(finish[1]),status=input.success===true?'printed':input.printerUnavailable===true?'awaiting_printer':'error';
     const jobs=await query("UPDATE print_jobs SET status=$1,error=$2,printed_at=$3 WHERE id=$4 AND status='printing' RETURNING order_id,printer",[status,status==='printed'?'':clean(input.error).slice(0,500),status==='printed'?now():'',id]);
     if(!jobs.length)return fail(res,409,'Esta comanda não está em impressão. Confira a fila.');
-    await event(jobs[0].order_id,status==='printed'?'printed':status==='error'?'print_error':'printer_unavailable',status==='printed'?jobs[0].printer:clean(input.error).slice(0,200));
+    if(jobs[0].order_id!==null)await event(jobs[0].order_id,status==='printed'?'printed':status==='error'?'print_error':'printer_unavailable',status==='printed'?jobs[0].printer:clean(input.error).slice(0,200));
     return send(res,200,{ok:true,status});
   }
   const retry=path.match(/^\/api\/admin\/prints\/(\d+)\/retry$/);
