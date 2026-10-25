@@ -1,0 +1,8 @@
+.pnpm-store/
+data/
+/downloads/
+work/
+/*.png
+/*.pdf
+/*.jpg
+/*.jpeg

@@ -1,0 +1,19 @@
+YUME ESTACAO - APLICATIVO WINDOWS PORTATIL
+
+1. Extraia todo o ZIP em uma pasta com permissao de escrita.
+2. Clique duas vezes em "Iniciar Yume.cmd". A janela da Estacao Windows abrira.
+3. A senha inicial da demonstracao e: yume2026
+4. Na Estacao, digite a senha, clique em "Entrar", escolha a impressora instalada e o papel de 80, 58 ou 50 mm. Clique em "Conectar e salvar". A lista mostra pedidos e a comanda real do pedido selecionado. Abaixo dela aparecem o pagamento e o estado da cozinha; o botao permite avancar o preparo, marcar pronto, saiu para entrega e entregue. O painel web tem a previa visual completa em "Impressao".
+5. Para encerrar a instancia iniciada pelo aplicativo, clique em "Encerrar Yume.cmd".
+
+Para conectar esta mesma estacao a um site publicado com Vercel e Neon, use "Conectar Yume Online.cmd". Informe o endereco HTTPS do site e a senha configurada nesse site. Nesse modo, os pedidos e a fila ficam no banco online; o computador precisa manter a estacao aberta para enviar as comandas a impressora. Leia tambem "LEIA-ME-ONLINE.txt".
+
+A comanda fica pendente enquanto nao houver impressora selecionada ou o Windows a identificar como offline. Assim que ela estiver disponivel, a fila tenta imprimir automaticamente. Se houver falha durante o envio, faz ate tres tentativas; depois, confira o papel e o status no painel antes de usar "Reimprimir": uma tarefa interrompida pode ja ter chegado ao Windows. "Enviado" confirma apenas a entrega ao spooler do Windows, nao a saida fisica do papel.
+
+O cardapio e o painel usam a mesma base local SQLite em data\yume.sqlite. Pedidos, horarios, produtos e impressao ficam sincronizados nesta instancia. Se o servidor Yume ja estiver ativo na porta 4173, o aplicativo abrira esse painel existente.
+
+O modo "Simulacao" so e usado quando escolhido no painel. A impressao fisica depende de uma impressora instalada no Windows. Pagamento InfinitePay real e nota fiscal eletronica aguardam configuracao e credenciais proprias; o pagamento de teste nao cobra valores reais.
+
+O arquivo "Exemplo Comanda Pedido 0004 - 80mm.pdf" mostra um pedido ficticio registrado no site, com itens e observacoes, no tamanho de papel de 80 mm. E uma visualizacao nao fiscal.
+
+O modo local limita o acompanhamento a esta instancia. No modo online com hospedagem HTTPS, os clientes acompanham seus pedidos pelo celular.

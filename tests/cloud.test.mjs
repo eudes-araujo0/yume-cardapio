@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+
+process.env.NODE_ENV='test';
+process.env.YUME_ADMIN_PASSWORD='senha-de-teste';
+process.env.YUME_SESSION_SECRET='segredo-longo-apenas-para-este-teste';
+const {setTestClient,query}=await import('../cloud/db.js');
+const {default:handle}=await import('../cloud/api.js');
+const pg=new PGlite();
+setTestClient({query:async(sql,params=[])=> (await pg.query(sql,params)).rows});
+
+async function request(method,path,payload,cookie=''){
+  const headers={cookie};
+  let status=200,result,head={};
+  const res={
+    setHeader(name,value){head[name.toLowerCase()]=value;},
+    status(code){status=code;return this;},
+    json(value){result=value;return this;},
+    send(value){result=value;return this;},
+    writeHead(code,values){status=code;head={...head,...values};return this;},
+    end(){return this;}
+  };
+  await handle({method,url:path,headers,body:payload},res);
+  return {status,result,head};
+}
+
+let response=await request('GET','/api/bootstrap');
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.ok(response.result.products.length>0);
+
+response=await request('POST','/api/admin/login',{password:'senha-de-teste'});
+assert.equal(response.status,200);
+const cookie=response.head['set-cookie'].split(';')[0];
+assert.ok(cookie.startsWith('yume_admin='));
+
+for(const [period,expected] of [['breakfast','breakfast'],['dinner','dinner'],['closed','all']]){
+  response=await request('PUT','/api/admin/settings',{periodOverride:period},cookie);
+  assert.equal(response.status,200,JSON.stringify(response.result));
+  response=await request('GET','/api/bootstrap');
+  assert.equal(response.result.browsePeriod,expected);
+  assert.equal(response.result.acceptingOrders,period!=='closed');
+  if(period!=='closed')assert.ok(response.result.products.every(product=>product.period===period||product.period==='both'));
+  else {
+    assert.ok(response.result.products.length>=90);
+    assert.ok(response.result.products.some(product=>product.period==='breakfast')&&response.result.products.some(product=>product.period==='dinner'));
+  }
+}
+response=await request('POST','/api/orders',{customer:'Fora do horário',phone:'81999999999',fulfillment:'pickup',payment:'Pix na entrega',items:[]});
+assert.equal(response.status,409);
+
+await request('PUT','/api/admin/settings',{periodOverride:'breakfast'},cookie);
+const breakfast=(await request('GET','/api/bootstrap')).result.products.find(product=>!product.quoteOnly);
+assert.ok(breakfast);
+response=await request('POST','/api/orders',{
+  customer:'Cliente Teste',phone:'81999999999',fulfillment:'pickup',address:'',reference:'',
+  payment:'Pix na entrega',notes:'Sem pimenta',items:[{productId:breakfast.id,qty:1,extras:[],note:'Quentinho'}]
+});
+assert.equal(response.status,201,JSON.stringify(response.result));
+const {id,token}=response.result;
+
+response=await request('GET',`/api/orders/${id}?token=${token}`);
+assert.equal(response.status,200);
+assert.equal(response.result.order.kitchen.status,'awaiting_printer');
+
+response=await request('POST','/api/admin/prints/claim',{printerName:'Impressora teste 80 mm',width:'80'},cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal(response.result.job.order_id,id);
+assert.ok(response.result.receipt.lines.some(line=>line.text.includes(breakfast.name)));
+const jobId=response.result.job.id;
+response=await request('POST',`/api/admin/prints/${jobId}/complete`,{success:true},cookie);
+assert.equal(response.status,200);
+assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.kitchen.status,'printed');
+
+response=await request('PATCH',`/api/admin/orders/${id}/status`,{status:'preparing'},cookie);
+assert.equal(response.status,200);
+assert.equal((await request('GET',`/api/orders/${id}?token=${token}`)).result.order.status,'preparing');
+
+response=await request('POST',`/api/admin/orders/${id}/reprint`,{},cookie);
+assert.equal(response.status,201);
+const allJobs=await query('SELECT kind,status FROM print_jobs WHERE order_id=$1 ORDER BY id',[id]);
+assert.deepEqual(allJobs.map(job=>job.kind),['pedido','reimpressao']);
+
+response=await request('POST','/api/orders',{
+  customer:'Pagamento Teste',phone:'81999999999',fulfillment:'pickup',address:'',reference:'',
+  payment:'InfinitePay Demo',notes:'',items:[{productId:breakfast.id,qty:1,extras:[],note:''}]
+});
+assert.equal(response.status,201,JSON.stringify(response.result));
+const demo=response.result;
+assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.kitchen.status,'not_queued');
+response=await request('POST','/api/payments/demo/confirm',{id:demo.id,token:demo.token});
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.kitchen.status,'awaiting_printer');
+
+response=await request('GET','/download-app');
+assert.equal(response.status,302);
+assert.equal(response.head.Location,'/downloads/Yume-Estacao-Online.zip');
+await pg.close();
+console.log('Cloud API: horários, pedido, comanda, status e reimpressão OK.');

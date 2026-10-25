@@ -1,0 +1,50 @@
+// InfinitePay Checkout Integrado. Credentials belong only in server environment variables.
+const endpoint = 'https://api.checkout.infinitepay.io';
+const apiKey = process.env.INFINITEPAY_API_KEY?.trim() || '';
+const handle = process.env.INFINITEPAY_HANDLE?.trim().replace(/^\$/,'') || '';
+const publicBase = process.env.PUBLIC_BASE_URL?.trim().replace(/\/$/,'') || '';
+
+export const infinitePayConfigured = Boolean(apiKey && handle && /^https:\/\//.test(publicBase));
+export const infinitePayVerificationConfigured = Boolean(apiKey && handle);
+
+async function request(route, payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(endpoint + route, {
+      method: 'POST',
+      headers: { 'Content-Type':'application/json', ...(apiKey ? {'X-Api-Key':apiKey} : {}) },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(`InfinitePay retornou HTTP ${response.status}.`);
+    return data;
+  } finally { clearTimeout(timer); }
+}
+
+export async function createInfinitePayLink(order) {
+  if (!infinitePayConfigured) throw new Error('InfinitePay ainda não configurada.');
+  const payload = {
+    ...(apiKey ? {} : {handle}),
+    order_nsu: order.payment_nsu,
+    items: [{quantity:1,price:order.total,description:`Pedido Yume ${order.code}`}],
+    customer: {name:order.customer,phone_number:`+55${order.phone}`}
+  };
+  if (apiKey) payload.options = {single_payment:true,valid_until:new Date(Date.now()+30*60_000).toISOString()};
+  if (/^https:\/\//.test(publicBase)) {
+    payload.redirect_url = `${publicBase}/pagamento/retorno?pedido=${order.id}&chave=${encodeURIComponent(order.token)}`;
+    if (apiKey && handle) payload.webhook = {url:`${publicBase}/api/payments/infinitepay/webhook`,events:['paid']};
+  }
+  const result = await request('/links',payload);
+  const url = result.url || result.checkout_url || result.link || result.payment_url;
+  if (!url || !/^https:\/\/(?:([a-z0-9-]+\.)*infinitepay\.io|checkout\.infinitepay\.com\.br)\//i.test(url)) throw new Error('A InfinitePay não retornou um link de checkout válido.');
+  return {url,raw:result};
+}
+
+export async function verifyInfinitePay(order,transactionNsu,slug) {
+  if (!infinitePayVerificationConfigured) throw new Error('Verificação InfinitePay requer InfiniteTag e API Key no servidor.');
+  if (!transactionNsu || !slug) throw new Error('Dados insuficientes para conferir o pagamento.');
+  const data = await request('/payment_check',{handle,order_nsu:order.payment_nsu,transaction_nsu:transactionNsu,slug});
+  return {paid:data.paid===true && Number(data.amount)===Number(order.total),data};
+}

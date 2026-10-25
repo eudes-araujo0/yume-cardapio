@@ -1,0 +1,12 @@
+YUME ESTACAO ONLINE - WINDOWS
+
+1. Extraia todo o ZIP em uma pasta no computador Windows da cozinha.
+2. Instale a impressora termica no Windows e teste uma pagina pelo proprio sistema.
+3. Abra "Conectar Yume Online.cmd" e digite a URL HTTPS do site publicado, sem / no fim.
+4. Na janela Yume, entre com a senha configurada no painel online. A senha da demonstracao local nao e usada no site publicado.
+5. Escolha a impressora fisica, selecione papel de 80, 58 ou 50 mm e clique em "Conectar e salvar".
+6. Deixe esta janela aberta durante o atendimento. Ela busca novos pedidos a cada 5 segundos.
+
+Pedidos liberados ficam pendentes no banco online ate esta estacao se conectar e enviar a comanda. Pedidos com pagamento online so entram na fila depois da confirmacao. O painel e a estacao mostram pedidos, pagamento, itens, situacao da cozinha e historico de impressao. A equipe avanca manualmente preparo, pronto, saiu para entrega e entregue; o cliente acompanha as etapas pelo link salvo no celular.
+
+O status "Enviado" confirma que o Windows recebeu a comanda, nao que ela saiu fisicamente da impressora. Se houver falha ou interrupcao, confira o equipamento e o historico antes de reimprimir. Comanda termica nao e nota fiscal. NFC-e exige integracao fiscal propria.

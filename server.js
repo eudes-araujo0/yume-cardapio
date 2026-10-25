@@ -1,0 +1,302 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { infinitePayConfigured, createInfinitePayLink, verifyInfinitePay } from './payments.js';
+import { buildReceipt, receiptText, sampleOrder } from './receipt.js';
+import { catalog } from './catalog.js';
+import { serviceAt, calendarDays, localStamp } from './schedule.js';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const publicDir = path.join(root, 'public');
+const dataDir = path.join(root, 'data');
+const receiptDir = path.join(dataDir, 'receipts');
+const appZip = path.join(root, 'downloads', 'Yume-Estacao-Windows.zip');
+fs.mkdirSync(receiptDir, { recursive: true });
+const db = new DatabaseSync(path.join(dataDir, 'yume.sqlite'));
+db.exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, price INTEGER NOT NULL, category TEXT NOT NULL, period TEXT NOT NULL, image TEXT NOT NULL, badge TEXT DEFAULT '', popular INTEGER DEFAULT 0, active INTEGER DEFAULT 1, extras TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, customer TEXT NOT NULL, phone TEXT NOT NULL, fulfillment TEXT NOT NULL, address TEXT NOT NULL, reference TEXT NOT NULL, payment TEXT NOT NULL, notes TEXT NOT NULL, period TEXT NOT NULL, status TEXT NOT NULL, items TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, delivery_fee INTEGER NOT NULL, total INTEGER NOT NULL, coupon TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS print_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0, printer TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT NOT NULL, printed_at TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, percent INTEGER NOT NULL, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, event TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS special_dates (date TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL);`);
+const productColumns=new Set(db.prepare('PRAGMA table_info(products)').all().map(x=>x.name));
+if(!productColumns.has('images'))db.exec("ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'");
+if(!productColumns.has('quote_only'))db.exec('ALTER TABLE products ADD COLUMN quote_only INTEGER DEFAULT 0');
+// Um processo interrompido não confirma se o Windows recebeu a comanda.
+// Exibir a ocorrência para revisão evita uma segunda via automática após uma queda.
+db.prepare("UPDATE print_jobs SET status='error',error='Impressão interrompida. Confira a impressora antes de tentar novamente.' WHERE status='printing'").run();
+const orderColumns = new Set(db.prepare('PRAGMA table_info(orders)').all().map(x=>x.name));
+for (const [name,type] of Object.entries({payment_status:"TEXT DEFAULT 'pay_on_delivery'",payment_url:"TEXT DEFAULT ''",payment_nsu:"TEXT DEFAULT ''",transaction_nsu:"TEXT DEFAULT ''",payment_slug:"TEXT DEFAULT ''"})) {
+  if (!orderColumns.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
+}
+
+const seedProducts = [
+  ['Tapioca da Casa','Tapioca macia na chapa com queijo coalho dourado, ovos cremosos e um toque de ervas frescas.',3290,'Café da manhã','breakfast','/assets/cafe.png','Mais pedido',1],
+  ['Café Regional Completo','Tapioca da casa, frutas da estação e café coado na hora: a manhã inteira em uma mesa.',4690,'Café da manhã','breakfast','/assets/cafe.png','Para começar bem',1],
+  ['Cuscuz da Manhã','Cuscuz no vapor com manteiga da terra, queijo coalho grelhado e ovos mexidos.',2990,'Café da manhã','breakfast','/assets/cuscuz.png','',0],
+  ['Bowl de Frutas','Mamão, manga, banana, granola crocante e mel; leve, fresco e cheio de cor.',2690,'Café da manhã','breakfast','/assets/cafe.png','Leve',0],
+  ['Pão de Queijo & Café','Pãezinhos de queijo quentinhos com café especial coado individualmente.',2190,'Café da manhã','breakfast','/assets/cafe.png','',0],
+  ['Cappuccino da Casa','Espresso intenso, leite vaporizado e um toque de canela.',1490,'Bebidas','both','/assets/cafe.png','',0],
+  ['Combinado Yume 20 peças','Seleção da casa com niguiris de salmão, uramakis, hossomakis e sashimis frescos.',8990,'Combinados','dinner','/assets/sushi.png','Assinatura',1],
+  ['Combinado Yume 40 peças','Uma experiência para compartilhar: seleção premium de sushis, sashimis e rolls especiais.',16990,'Combinados','dinner','/assets/hero-sushi.png','Para dividir',1],
+  ['Uramaki Salmão 8 peças','Salmão fresco, cream cheese delicado, arroz temperado e gergelim tostado.',3890,'Sushi & rolls','dinner','/assets/sushi.png','Queridinho',1],
+  ['Hot Roll Crocante 8 peças','Roll empanado e servido quente, com salmão, cream cheese e molho tarê.',4290,'Sushi & rolls','dinner','/assets/hot-roll.png','',0],
+  ['Niguiris de Salmão 6 peças','Arroz delicadamente moldado à mão e lâminas generosas de salmão.',4590,'Sushi & rolls','dinner','/assets/sushi.png','',0],
+  ['Tempurá do Mar','Camarões e legumes em massa leve e crocante, com molho especial da casa.',5290,'Entradas','dinner','/assets/tempura.png','Crocante',1],
+  ['Carne de Panela & Mandioca','Carne lentamente cozida com purê de mandioca, farofa crocante e couve salteada.',5990,'Jantar regional','dinner','/assets/regional.png','Regional',1],
+  ['Bowl Oriental da Casa','Arroz japonês, proteína grelhada, legumes frescos e molho oriental levemente cítrico.',5490,'Jantar regional','dinner','/assets/regional.png','',0],
+  ['Moqueca Oriental','Peixe em caldo cremoso de coco e especiarias, arroz branco e toque de gengibre.',6490,'Jantar regional','dinner','/assets/regional.png','Especial',0],
+  ['Tapioca Doce de Manga','Creme de coco, manga fresca e calda de caramelo em uma sobremesa delicada.',2690,'Sobremesas','dinner','/assets/sobremesa.png','Doce final',1],
+  ['Mochi de Chocolate','Massa de arroz macia com recheio cremoso de chocolate. Duas unidades.',2390,'Sobremesas','dinner','/assets/mochi.png','',0],
+  ['Chá Gelado da Casa','Chá de capim-santo com limão, servido bem gelado.',1390,'Bebidas','both','/assets/cha.png','',0],
+  ['Suco de Manga','Manga fresca batida na hora, naturalmente doce e refrescante.',1590,'Bebidas','both','/assets/cha.png','',0],
+  ['Água com Gás','Água mineral com gás, gelada para acompanhar seu pedido.',790,'Bebidas','both','/assets/cha.png','',0]
+];
+if (db.prepare('SELECT COUNT(*) AS n FROM products').get().n === 0) {
+  const insert = db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,extras) VALUES (?,?,?,?,?,?,?,?,?)');
+  for (const p of seedProducts) insert.run(...p, JSON.stringify(p[3]==='Bebidas' ? [] : p[4] === 'dinner' ? [{id:'shoyu',name:'Shoyu extra',price:300},{id:'gengibre',name:'Gengibre extra',price:300}] : [{id:'ovo',name:'Ovo extra',price:500},{id:'cafe',name:'Café pequeno',price:800}]));
+}
+const defaults = {
+  breakfastStart:'06:30', breakfastEnd:'09:30', holidayBreakfastStart:'07:00', holidayBreakfastEnd:'10:00', dinnerStart:'18:00', dinnerEnd:'23:00', periodOverride:'auto',
+  deliveryFee:'700', freeDeliveryAbove:'12000', estimatedMinutes:'35',
+  openOrders:'true', banner:'Sabores que encontram histórias.', printMode:'windows', printerName:'', receiptWidth:'80',
+  fiscalProvider:'', fiscalEnabled:'false'
+};
+const putSetting = db.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+for (const [k,v] of Object.entries(defaults)) if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(k)) putSetting.run(k,v);
+if (!db.prepare("SELECT 1 FROM settings WHERE key='printQueueV3'").get()) {
+  if (db.prepare("SELECT value FROM settings WHERE key='printMode'").get()?.value === 'simulation' && !db.prepare("SELECT value FROM settings WHERE key='printerName'").get()?.value) putSetting.run('printMode','windows');
+  putSetting.run('printQueueV3','true');
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key='catalogV2'").get()) {
+  putSetting.run('breakfastStart','08:00'); putSetting.run('breakfastEnd','12:00');
+  for (const [name,period,image] of [['Cuscuz da Manhã','breakfast','/assets/cuscuz.png'],['Cappuccino da Casa','both','/assets/cafe.png'],['Hot Roll Crocante 8 peças','dinner','/assets/hot-roll.png'],['Mochi de Chocolate','dinner','/assets/mochi.png'],['Chá Gelado da Casa','both','/assets/cha.png']]) db.prepare('UPDATE products SET period=?,image=? WHERE name=?').run(period,image,name);
+  db.prepare("UPDATE products SET category='Bebidas' WHERE name='Cappuccino da Casa'").run();
+  const insertDrink=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,extras) VALUES (?,?,?,?,?,?,?,?,?)');
+  for (const p of seedProducts.slice(-2)) if (!db.prepare('SELECT 1 FROM products WHERE name=?').get(p[0])) insertDrink.run(...p,'[]');
+  db.prepare("UPDATE products SET extras='[]' WHERE category='Bebidas'").run();
+  putSetting.run('catalogV2','true');
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key='catalogV3'").get()) {
+  db.exec('BEGIN');
+  try {
+    // Mantém os pedidos antigos, mas substitui somente o catálogo demonstrativo anterior.
+    db.prepare('UPDATE products SET active=0 WHERE id IN (SELECT id FROM products)').run();
+    const insert=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+    for(const p of catalog)insert.run(p.name,p.description,p.price,p.category,p.period,p.image,p.badge,p.popular,p.active,JSON.stringify(p.extras),JSON.stringify(p.images));
+    for(const [k,v] of Object.entries({breakfastStart:'06:30',breakfastEnd:'09:30',holidayBreakfastStart:'07:00',holidayBreakfastEnd:'10:00',dinnerStart:'18:00',dinnerEnd:'23:00',periodOverride:'auto'}))putSetting.run(k,v);
+    putSetting.run('catalogV3','true');
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key='catalogV4'").get()) {
+  const insert=db.prepare('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+  for(const [name,description] of [['Vinho Adega do Vale suave · 750 ml','Vinho suave de 750 ml. Valor e disponibilidade sob consulta.'],['Vinho Quinta do Morgado','Vinho Quinta do Morgado. Valor e disponibilidade sob consulta.']])
+    if(!db.prepare('SELECT 1 FROM products WHERE name=?').get(name))insert.run(name,description,0,'Bebidas','dinner','/assets/cha.png','Sob consulta',0,1,'[]','["/assets/cha.png"]',1);
+  putSetting.run('catalogV4','true');
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key='catalogV5'").get()) {
+  db.prepare("UPDATE products SET badge='Foto ilustrativa' WHERE name IN ('Cuscuz recheado de calabresa','Cuscuz recheado de frango') AND active=1").run();
+  db.prepare("UPDATE products SET badge='Foto da casa' WHERE name='Cuscuz recheado de carne de sol' AND active=1").run();
+  putSetting.run('catalogV5','true');
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key='catalogV6'").get()) {
+  db.prepare("UPDATE products SET period='dinner',category='Bebidas' WHERE name='Cerveja' AND period='breakfast' AND active=1").run();
+  putSetting.run('catalogV6','true');
+}
+db.prepare('INSERT OR IGNORE INTO coupons (code,percent,active) VALUES (?,?,?)').run('YUME10',10,1);
+
+const secretPath = path.join(dataDir,'session-secret');
+if (!fs.existsSync(secretPath)) fs.writeFileSync(secretPath, randomBytes(32));
+const secret = fs.readFileSync(secretPath);
+const password = process.env.YUME_ADMIN_PASSWORD || 'yume2026';
+const port = Number(process.env.PORT || 4173);
+const now = () => new Date().toISOString();
+const allSettings = () => Object.fromEntries(db.prepare('SELECT key,value FROM settings').all().map(r=>[r.key,r.value]));
+const saoTime = () => localStamp().time;
+const specialDates=()=>db.prepare('SELECT date,name,kind FROM special_dates ORDER BY date').all();
+const currentService=(s=allSettings())=>serviceAt(new Date(),s,specialDates());
+const currentPeriod=(s=allSettings())=>currentService(s).period;
+const virtualPrinter=name=>/^(fax|microsoft print to pdf|microsoft xps document writer|onenote(?: \(desktop\)| for windows 10)?)$/i.test(String(name||'').trim());
+const clean = v => String(v ?? '').trim();
+function json(res,status,body,extra={}) { const data=JSON.stringify(body); res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Content-Length':Buffer.byteLength(data),'Cache-Control':'no-store',...extra}); res.end(data); }
+function text(res,status,body,type='text/plain; charset=utf-8') { res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store'}); res.end(body); }
+function fail(res,status,message) { json(res,status,{error:message}); }
+async function body(req) { let value=''; for await (const chunk of req) { value+=chunk; if(value.length>1_000_000) throw new Error('Solicitação muito grande.'); } return value?JSON.parse(value):{}; }
+const sign = value => createHmac('sha256',secret).update(value).digest('hex');
+function signedIn(req) { const cookie=req.headers.cookie?.match(/(?:^|; )yume_admin=([^;]+)/)?.[1]; if(!cookie) return false; const [v,mac]=cookie.split('.'); if(!v||!mac) return false; const expected=sign(v); return mac.length===expected.length && timingSafeEqual(Buffer.from(mac),Buffer.from(expected)) && Number(v)>Date.now(); }
+function productOut(p) { return {...p, popular:!!p.popular, active:!!p.active, quoteOnly:!!p.quote_only, extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]')}; }
+function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured,settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,deliveryFee:Number(s.deliveryFee),freeDeliveryAbove:Number(s.freeDeliveryAbove),estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto'},products:products.map(productOut)}; }
+function event(orderId,name,detail='') { db.prepare('INSERT INTO events (order_id,event,detail,created_at) VALUES (?,?,?,?)').run(orderId,name,detail,now()); }
+function orderOut(o,priv=false) { if(!o) return null; const r={...o,items:JSON.parse(o.items),code:'#'+String(o.id).padStart(4,'0')}; if(!priv) {delete r.token; delete r.phone; delete r.address; delete r.reference;} return r; }
+function kitchenStatus(orderId) { const job=db.prepare("SELECT status,printed_at FROM print_jobs WHERE order_id=? AND kind='pedido' ORDER BY id DESC LIMIT 1").get(orderId); return job?{status:job.status,sentAt:job.printed_at||''}:{status:'not_queued',sentAt:''}; }
+function latestOrders() {return db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 100').all().map(o=>({...orderOut(o,true),kitchen:kitchenStatus(o.id)}));}
+function enqueuePrint(orderId,kind='pedido') { const r=db.prepare('INSERT INTO print_jobs (order_id,kind,status,created_at) VALUES (?,?,?,?)').run(orderId,kind,'pending',now()); event(orderId,'print_queued',kind); queueMicrotask(processPrintQueue); return Number(r.lastInsertRowid); }
+function markPaymentPaid(order,transactionNsu,slug){
+  const updated=db.prepare("UPDATE orders SET payment_status='paid',status='received',transaction_nsu=?,payment_slug=?,updated_at=? WHERE id=? AND payment_status='pending'").run(transactionNsu,slug,now(),order.id);
+  if(!updated.changes)return;
+  event(order.id,'payment_paid','Pagamento InfinitePay confirmado.');enqueuePrint(order.id);
+}
+let printing=false;
+function runPowerShell(script,args=[]) {
+  return new Promise(resolve=>{
+    const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,...args],{windowsHide:true});
+    let err='',done=false;
+    const finish=result=>{if(done)return;done=true;clearTimeout(timer);resolve(result);};
+    const timer=setTimeout(()=>{child.kill();finish({ok:false,code:124,error:'Tempo de impressão excedido (30 segundos).'});},30000);
+    child.stderr.on('data',b=>err+=b);
+    child.on('error',e=>finish({ok:false,code:1,error:e.message}));
+    child.on('close',code=>finish({ok:code===0,code,error:err.trim()||`Código ${code}`}));
+  });
+}
+async function processPrintQueue(){
+  if(printing)return;
+  printing=true;
+  try {
+    const s=allSettings();
+    const jobs=db.prepare("SELECT * FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id ASC LIMIT 10").all();
+    for(const job of jobs){
+      const o=orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
+      if(!o)continue;
+      const receipt=buildReceipt(o,s.receiptWidth,job.kind==='reimpressao'?'Reimpressão':'Primeira via');
+      const receiptPath=path.join(receiptDir,`pedido-${o.id}-via-${job.id}.txt`);
+      const receiptJson=path.join(receiptDir,`pedido-${o.id}-via-${job.id}.json`);
+      fs.writeFileSync(receiptPath,receiptText(receipt),'utf8');
+      fs.writeFileSync(receiptJson,JSON.stringify(receipt),'utf8');
+      if(s.printMode==='simulation'){
+        db.prepare("UPDATE print_jobs SET status='simulated',attempts=attempts+1,error=? WHERE id=?").run('Modo de demonstração: comanda gerada, sem impressora física.',job.id);
+        event(o.id,'print_simulated',String(job.id));
+        continue;
+      }
+      if(!s.printerName||virtualPrinter(s.printerName)){
+        if(job.status!=='awaiting_printer')db.prepare("UPDATE print_jobs SET status='awaiting_printer',error=? WHERE id=?").run(s.printerName?'A impressora selecionada é virtual. Conecte uma impressora térmica da cozinha.':'Aguardando uma impressora conectada e selecionada.',job.id);
+        continue;
+      }
+      db.prepare("UPDATE print_jobs SET status='printing',attempts=attempts+1,printer=? WHERE id=?").run(s.printerName,job.id);
+      const result=await runPowerShell(path.join(root,'print-job.ps1'),['-Path',receiptJson,'-PrinterName',s.printerName,'-WidthMm',String(receipt.width)]);
+      if(result.ok){
+        db.prepare("UPDATE print_jobs SET status='printed',error='',printed_at=? WHERE id=?").run(now(),job.id);
+        event(o.id,'printed',s.printerName);
+      } else if(result.code===3){
+        db.prepare("UPDATE print_jobs SET status='awaiting_printer',attempts=MAX(0,attempts-1),error=? WHERE id=?").run('Impressora indisponível. A comanda ficará pendente até ela voltar.',job.id);
+      } else {
+        const retry=job.attempts+1<3;
+        db.prepare('UPDATE print_jobs SET status=?,error=? WHERE id=?').run(retry?'pending':'error',result.error.slice(0,500),job.id);
+        event(o.id,retry?'print_retry':'print_error',result.error.slice(0,200));
+      }
+    }
+  } catch(e) { console.error('Falha na fila de impressão:',e); }
+  finally {printing=false;}
+}
+setInterval(processPrintQueue,5000).unref();
+queueMicrotask(processPrintQueue);
+function serveFile(res,file){ const full=path.normalize(path.join(publicDir,file)); if(!full.startsWith(publicDir+path.sep)) return fail(res,403,'Acesso negado.'); try {const ext=path.extname(full).toLowerCase();const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.ico':'image/x-icon'}[ext]||'application/octet-stream'; const stat=fs.statSync(full);res.writeHead(200,{'Content-Type':mime,'Content-Length':stat.size,'Cache-Control':['.png','.jpg','.jpeg'].includes(ext)?'public, max-age=86400':'no-cache'});fs.createReadStream(full).pipe(res);}catch{fail(res,404,'Arquivo não encontrado.');}}
+function exportCsv(){const orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all();const fields=['id','created_at','customer','phone','fulfillment','status','payment','subtotal','discount','delivery_fee','total','coupon'];return '\ufeff'+fields.join(';')+'\r\n'+orders.map(o=>fields.map(k=>'"'+String(o[k]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');}
+async function handle(req,res){
+  const url=new URL(req.url,'http://localhost'); const p=url.pathname;
+  if(req.method==='GET'&&p==='/api/bootstrap') return json(res,200,publicBootstrap());
+  if(req.method==='POST'&&p==='/api/coupon'){const b=await body(req);const c=db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(clean(b.code).toUpperCase());return c?json(res,200,{code:c.code,percent:c.percent}):fail(res,404,'Cupom inválido ou inativo.');}
+  if(req.method==='POST'&&p==='/api/orders'){
+    const b=await body(req),s=allSettings(),period=currentPeriod(s);
+    if(s.openOrders!=='true'||period==='closed') return fail(res,409,'O cardápio está fechado neste horário.');
+    const customer=clean(b.customer).slice(0,80),phone=clean(b.phone).replace(/\D/g,''),fulfillment=clean(b.fulfillment),address=clean(b.address).slice(0,180),reference=clean(b.reference).slice(0,100),payment=clean(b.payment).slice(0,40),notes=clean(b.notes).slice(0,350);
+    if(customer.length<2||phone.length<10||!['delivery','pickup'].includes(fulfillment)||!['Pix na entrega','Cartão na entrega','Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment))return fail(res,400,'Preencha nome, telefone, retirada ou entrega e pagamento.');
+    if(payment==='InfinitePay'&&!infinitePayConfigured)return fail(res,409,'InfinitePay aguarda a InfiniteTag da conta para ser ativada.');
+    if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
+    if(!Array.isArray(b.items)||!b.items.length||b.items.length>40)return fail(res,400,'Carrinho inválido.');
+    let subtotal=0; const items=[];
+    for(const entry of b.items){const product=db.prepare("SELECT * FROM products WHERE id=? AND active=1 AND quote_only=0 AND period IN (?,'both')").get(Number(entry.productId),period);const qty=Number(entry.qty);if(!product||!Number.isInteger(qty)||qty<1||qty>30)return fail(res,409,'Um item do carrinho não está disponível agora.');const allowed=JSON.parse(product.extras||'[]');const selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(x=>x.id===id)).filter(Boolean);const unit=product.price+selected.reduce((n,x)=>n+x.price,0);const lineTotal=unit*qty;subtotal+=lineTotal;items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,note:clean(entry.note).slice(0,120),image:product.image});}
+    const couponCode=clean(b.coupon).toUpperCase();const coupon=couponCode?db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(couponCode):null;if(couponCode&&!coupon)return fail(res,400,'Cupom inválido.');
+    const discount=coupon?Math.round(subtotal*coupon.percent/100):0;const fee=fulfillment==='delivery'&&subtotal<Number(s.freeDeliveryAbove)?Number(s.deliveryFee):0;const total=subtotal-discount+fee;const token=randomBytes(18).toString('hex');const stamp=now();
+    const onlinePayment=payment==='InfinitePay'||payment==='InfinitePay Demo';
+    const status=onlinePayment?'awaiting_payment':'received';
+    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery');
+    const id=Number(row.lastInsertRowid);const code='#'+String(id).padStart(4,'0');event(id,'created',status==='awaiting_payment'?'Aguardando pagamento InfinitePay.':'Pedido recebido pelo site.');
+    if(payment==='InfinitePay Demo')return json(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
+    if(payment==='InfinitePay'){
+      const nsu=`YUME-${id}-${token.slice(0,8)}`;db.prepare('UPDATE orders SET payment_nsu=? WHERE id=?').run(nsu,id);
+      try {const link=await createInfinitePayLink({...orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(id),true),code});db.prepare('UPDATE orders SET payment_url=? WHERE id=?').run(link.url,id);event(id,'payment_link','Link InfinitePay criado.');return json(res,201,{id,token,code,paymentUrl:link.url});}
+      catch(e){event(id,'payment_error',e.message.slice(0,200));return json(res,201,{id,token,code,paymentError:'Não foi possível abrir o checkout da InfinitePay agora. Consulte o pedido e tente novamente.'});}
+    }
+    enqueuePrint(id);return json(res,201,{id,token,code});
+  }
+  const publicOrder=p.match(/^\/api\/orders\/(\d+)$/);
+  if(req.method==='GET'&&publicOrder){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(publicOrder[1]));if(!o||o.token!==url.searchParams.get('token'))return fail(res,404,'Pedido não encontrado.');return json(res,200,{order:{...orderOut(o),kitchen:kitchenStatus(o.id)},events:db.prepare('SELECT event,created_at FROM events WHERE order_id=? ORDER BY id').all(o.id)});}
+  const payAgain=p.match(/^\/api\/orders\/(\d+)\/pay$/);
+  if(req.method==='POST'&&payAgain){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(payAgain[1]));if(!o||o.token!==b.token||!['InfinitePay','InfinitePay Demo'].includes(o.payment))return fail(res,404,'Pedido não encontrado.');if(['paid','demo_paid'].includes(o.payment_status))return json(res,200,{paid:true});if(o.payment==='InfinitePay Demo')return json(res,200,{paymentUrl:`/pagamento-demo?pedido=${o.id}&chave=${o.token}`});if(o.payment_url)return json(res,200,{paymentUrl:o.payment_url});try{const link=await createInfinitePayLink(orderOut(o,true));db.prepare('UPDATE orders SET payment_url=? WHERE id=?').run(link.url,o.id);event(o.id,'payment_link','Link InfinitePay criado.');return json(res,200,{paymentUrl:link.url});}catch(e){return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}}
+  if(req.method==='POST'&&p==='/api/payments/demo/confirm'){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(b.id));if(!o||o.token!==b.token||o.payment!=='InfinitePay Demo')return fail(res,404,'Pedido não encontrado.');if(o.payment_status!=='demo_paid'){db.prepare("UPDATE orders SET payment_status='demo_paid',status='received',updated_at=? WHERE id=?").run(now(),o.id);event(o.id,'payment_demo_paid','Pagamento simulado aprovado. Sem cobrança real.');enqueuePrint(o.id);}return json(res,200,{ok:true});}
+  if(req.method==='POST'&&p==='/api/payments/verify'){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(b.id));if(!o||o.token!==b.token||o.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');try{const result=await verifyInfinitePay(o,clean(b.transaction_nsu),clean(b.slug));if(result.paid)markPaymentPaid(o,clean(b.transaction_nsu),clean(b.slug));return json(res,200,{paid:result.paid});}catch{return fail(res,502,'Não foi possível verificar o pagamento agora.');}}
+  if(req.method==='POST'&&p==='/api/payments/infinitepay/webhook'){const b=await body(req),nsu=clean(b.order_nsu||b.data?.order_nsu),transaction=clean(b.transaction_nsu||b.data?.transaction_nsu),slug=clean(b.slug||b.invoice_slug||b.data?.slug||b.data?.invoice_slug);const o=db.prepare('SELECT * FROM orders WHERE payment_nsu=?').get(nsu);if(!o||o.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');try{const result=await verifyInfinitePay(o,transaction,slug);if(result.paid)markPaymentPaid(o,transaction,slug);return json(res,200,{ok:true});}catch{return fail(res,400,'Pagamento não verificado.');}}
+  if(req.method==='POST'&&p==='/api/admin/login'){const b=await body(req);if(clean(b.password)!==password)return fail(res,401,'Senha incorreta.');const expiry=String(Date.now()+1000*60*60*12);return json(res,200,{ok:true},{'Set-Cookie':`yume_admin=${expiry}.${sign(expiry)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`});}
+  if(req.method==='POST'&&p==='/api/admin/logout')return json(res,200,{ok:true},{'Set-Cookie':'yume_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});
+  if(p.startsWith('/api/admin/')){
+    if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
+    if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
+    if(req.method==='GET'&&p==='/api/admin/dashboard'){
+      const orders=latestOrders();const today=localStamp().date;const todayOrders=orders.filter(o=>localStamp(new Date(o.created_at)).date===today);const revenue=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).reduce((n,o)=>n+o.total,0);const count=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).length;const jobs=db.prepare('SELECT j.*,o.customer FROM print_jobs j JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,products:db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all().map(productOut),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured},appDownloadAvailable:fs.existsSync(appZip),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:orders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
+    }
+    if(req.method==='GET'&&p==='/api/admin/calendar'){
+      const ym=url.searchParams.get('month')||localStamp().date.slice(0,7);
+      if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym))return fail(res,400,'Mês inválido.');
+      return json(res,200,{month:ym,days:calendarDays(Number(ym.slice(0,4)),Number(ym.slice(5,7)),allSettings(),specialDates()),specialDates:specialDates()});
+    }
+    if(req.method==='PUT'&&p==='/api/admin/calendar'){
+      const b=await body(req),date=clean(b.date),name=clean(b.name),kind=clean(b.kind);
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
+      db.prepare('INSERT INTO special_dates(date,name,kind) VALUES(?,?,?) ON CONFLICT(date) DO UPDATE SET name=excluded.name,kind=excluded.kind').run(date,name.slice(0,90),kind);
+      return json(res,200,{ok:true});
+    }
+    if(req.method==='DELETE'&&p==='/api/admin/calendar'){
+      const date=url.searchParams.get('date');if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return fail(res,400,'Data inválida.');
+      db.prepare('DELETE FROM special_dates WHERE date=?').run(date);return json(res,200,{ok:true});
+    }
+    const statusRoute=p.match(/^\/api\/admin\/orders\/(\d+)\/status$/);
+    if(req.method==='PATCH'&&statusRoute){const b=await body(req),status=clean(b.status);if(!['received','preparing','ready','on_the_way','delivered','cancelled'].includes(status))return fail(res,400,'Status inválido.');const id=Number(statusRoute[1]);const o=db.prepare('SELECT * FROM orders WHERE id=?').get(id);if(!o)return fail(res,404,'Pedido não encontrado.');if(['InfinitePay','InfinitePay Demo'].includes(o.payment)&&!['paid','demo_paid'].includes(o.payment_status)&&status!=='cancelled')return fail(res,409,'Aguarde a confirmação do pagamento.');if(status===o.status)return json(res,200,{ok:true});const next={received:['preparing'],preparing:['ready'],ready:[o.fulfillment==='delivery'?'on_the_way':'delivered'],on_the_way:['delivered']};if(status!=='cancelled'&&!next[o.status]?.includes(status))return fail(res,409,'Conclua a etapa atual antes de avançar o pedido.');if(status==='cancelled'&&['delivered','cancelled'].includes(o.status))return fail(res,409,'Este pedido já foi finalizado.');db.prepare('UPDATE orders SET status=?,updated_at=? WHERE id=?').run(status,now(),id);event(id,'status',status);return json(res,200,{ok:true});}
+    const reprint=p.match(/^\/api\/admin\/orders\/(\d+)\/reprint$/);
+    if(req.method==='POST'&&reprint){const id=Number(reprint[1]);const o=db.prepare('SELECT payment,payment_status FROM orders WHERE id=?').get(id);if(!o)return fail(res,404,'Pedido não encontrado.');if(['InfinitePay','InfinitePay Demo'].includes(o.payment)&&!['paid','demo_paid'].includes(o.payment_status))return fail(res,409,'Aguarde a confirmação do pagamento antes de imprimir.');return json(res,201,{jobId:enqueuePrint(id,'reimpressao')});}
+    const receipt=p.match(/^\/api\/admin\/orders\/(\d+)\/receipt$/);
+    if(req.method==='GET'&&receipt){const o=orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(Number(receipt[1])),true);if(!o)return fail(res,404,'Pedido não encontrado.');const r=buildReceipt(o,url.searchParams.get('width')||allSettings().receiptWidth,'Visualização');return url.searchParams.get('format')==='json'?json(res,200,r):text(res,200,receiptText(r));}
+    if(req.method==='GET'&&p==='/api/admin/receipt/sample'){const r=buildReceipt(sampleOrder(),url.searchParams.get('width')||allSettings().receiptWidth,'Exemplo de impressão');return json(res,200,r);}
+    if(req.method==='GET'&&p==='/api/admin/export'){const csv=exportCsv();res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="yume-pedidos.csv"'});return res.end(csv);}
+    if(req.method==='GET'&&p==='/api/admin/printers'){
+      if(process.platform!=='win32')return json(res,200,{printers:[]});
+      const tmp=path.join(dataDir,'list-printers.ps1');fs.writeFileSync(tmp,'Get-Printer | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress','utf8');const result=await new Promise(resolve=>{const c=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',tmp],{windowsHide:true});let out='',err='';c.stdout.on('data',b=>out+=b);c.stderr.on('data',b=>err+=b);c.on('close',code=>resolve({code,out,err}));c.on('error',e=>resolve({code:1,out:'',err:e.message}));});if(result.code!==0)return json(res,200,{printers:[],error:result.err.trim()});let names=[];try{const value=JSON.parse(result.out.trim());names=Array.isArray(value)?value:[value];}catch{}return json(res,200,{printers:names});
+    }
+    if(req.method==='PUT'&&p==='/api/admin/settings'){
+      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth'];
+      const proposed={...allSettings()};
+      for(const k of allow){if(!(k in b))continue;const v=clean(b[k]);
+        if((k.endsWith('Start')||k.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))return fail(res,400,'Horário inválido.');
+        if(k==='periodOverride'&&!['auto','breakfast','dinner','closed'].includes(v))return fail(res,400,'Período inválido.');
+        if(k==='printMode'&&!['simulation','windows'].includes(v))return fail(res,400,'Modo de impressão inválido.');
+        if(k==='receiptWidth'&&!['50','58','80'].includes(v))return fail(res,400,'Largura inválida.');
+        if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
+        proposed[k]=v;
+      }
+      if(!(proposed.breakfastStart<proposed.breakfastEnd&&proposed.holidayBreakfastStart<proposed.holidayBreakfastEnd&&proposed.dinnerStart<proposed.dinnerEnd&&proposed.breakfastEnd<=proposed.dinnerStart&&proposed.holidayBreakfastEnd<=proposed.dinnerStart))return fail(res,400,'Os horários devem estar em ordem, sem sobreposição.');
+      db.exec('BEGIN');try{for(const k of allow)if(k in b)putSetting.run(k,proposed[k]);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+      queueMicrotask(processPrintQueue);return json(res,200,{settings:allSettings()});
+    }
+    if(req.method==='PUT'&&p==='/api/admin/products'){const b=await body(req);const id=Number(b.id),price=Number(b.price);if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');const extras=Array.isArray(b.extras)?b.extras.filter(x=>x&&clean(x.id)&&clean(x.name)&&Number.isInteger(Number(x.price))).map(x=>({id:clean(x.id),name:clean(x.name),price:Number(x.price)})):[];const images=Array.isArray(b.images)?b.images.map(x=>clean(x).slice(0,200)).filter(x=>x.startsWith('/assets/')).slice(0,5):[];const image=clean(b.image).slice(0,200);const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),b.quoteOnly?1:0];if(id){db.prepare('UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=?').run(...values,id);return json(res,200,{id});}const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});}
+    if(req.method==='PUT'&&p==='/api/admin/coupons'){const b=await body(req),code=clean(b.code).toUpperCase(),percent=Number(b.percent);if(!/^[A-Z0-9]{3,16}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>50)return fail(res,400,'Cupom inválido.');db.prepare('INSERT INTO coupons(code,percent,active) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET percent=excluded.percent,active=excluded.active').run(code,percent,b.active?1:0);return json(res,200,{ok:true});}
+    const retry=p.match(/^\/api\/admin\/prints\/(\d+)\/retry$/);if(req.method==='POST'&&retry){const j=db.prepare('SELECT * FROM print_jobs WHERE id=?').get(Number(retry[1]));if(!j)return fail(res,404,'Impressão não encontrada.');db.prepare("UPDATE print_jobs SET status='pending',attempts=0,error='' WHERE id=?").run(j.id);queueMicrotask(processPrintQueue);return json(res,200,{ok:true});}
+    return fail(res,404,'Rota não encontrada.');
+  }
+  if(req.method==='GET'&&p==='/pagamento-demo')return serveFile(res,'payment-demo.html');
+  if(req.method==='GET'&&p==='/download-app'){
+    try { const stat=fs.statSync(appZip);res.writeHead(200,{'Content-Type':'application/zip','Content-Length':stat.size,'Content-Disposition':'attachment; filename="Yume-Estacao-Windows.zip"','Cache-Control':'no-store'});return fs.createReadStream(appZip).pipe(res); }
+    catch { return fail(res,404,'Aplicativo ainda não empacotado.'); }
+  }
+  if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/cardapio'||p==='/cardapio/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?'admin.html':p==='/'?'index.html':'menu.html');
+  if(req.method==='GET'&&p.startsWith('/assets/'))return serveFile(res,p.slice(1));
+  if(req.method==='GET'&&['/style.css','/app.js','/admin.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
+  return fail(res,404,'Página não encontrada.');
+}
+const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});
+server.listen(port,'127.0.0.1',()=>console.log(`Yume demo: http://localhost:${port}`));

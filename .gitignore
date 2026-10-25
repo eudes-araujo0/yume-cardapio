@@ -1,0 +1,13 @@
+node_modules/
+data/
+.pnpm-store/
+.vercel/
+/downloads/
+/*.png
+/*.pdf
+/*.jpg
+/*.jpeg
+.env
+.env.*
+!.env.example
+*.log

@@ -1,0 +1,371 @@
+import { randomBytes,createHmac,timingSafeEqual } from 'node:crypto';
+import { query,ensureDatabase } from './db.js';
+import { serviceAt,calendarDays,localStamp } from '../schedule.js';
+import { buildReceipt,receiptText,sampleOrder } from '../receipt.js';
+import { infinitePayConfigured,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
+
+const now=()=>new Date().toISOString();
+const clean=value=>String(value??'').trim();
+const fail=(res,status,error)=>res.status(status).json({error});
+const send=(res,status,data)=>res.status(status).json(data);
+const loggedIn=req=>{
+  const secret=process.env.YUME_SESSION_SECRET;
+  if(!secret)return false;
+  const cookie=req.headers.cookie?.match(/(?:^|;\s*)yume_admin=([^;]+)/)?.[1];
+  if(!cookie)return false;
+  const [expiry,mac]=cookie.split('.');
+  if(!expiry||!mac||Number(expiry)<=Date.now())return false;
+  const expected=createHmac('sha256',secret).update(expiry).digest('hex');
+  return mac.length===expected.length&&timingSafeEqual(Buffer.from(mac),Buffer.from(expected));
+};
+async function body(req){
+  if(req.body!==undefined&&req.body!==null){
+    if(Buffer.isBuffer(req.body))return JSON.parse(req.body.toString('utf8'));
+    return typeof req.body==='string'?JSON.parse(req.body):req.body;
+  }
+  let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>1_000_000)throw new Error('Solicitação muito grande.');}
+  return raw?JSON.parse(raw):{};
+}
+const productOut=p=>({...p,popular:!!p.popular,active:!!p.active,quoteOnly:!!p.quote_only,extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]')});
+const orderOut=(o,priv=false)=>{
+  if(!o)return null;
+  const result={...o,items:typeof o.items==='string'?JSON.parse(o.items):o.items,code:'#'+String(o.id).padStart(4,'0')};
+  if(!priv){delete result.token;delete result.phone;delete result.address;delete result.reference;}
+  return result;
+};
+const settings=async()=>Object.fromEntries((await query('SELECT key,value FROM settings')).map(row=>[row.key,row.value]));
+const dates=()=>query('SELECT date,name,kind FROM special_dates ORDER BY date');
+async function service(currentSettings){return serviceAt(new Date(),currentSettings||await settings(),await dates());}
+async function event(orderId,name,detail=''){await query('INSERT INTO events(order_id,event,detail,created_at) VALUES($1,$2,$3,$4)',[orderId,name,detail,now()]);}
+async function enqueuePrint(orderId,kind='pedido'){
+  const rows=await query("INSERT INTO print_jobs(order_id,kind,status,created_at) VALUES($1,$2,'awaiting_printer',$3) RETURNING id",[orderId,kind,now()]);
+  await event(orderId,'print_queued',kind);
+  return rows[0].id;
+}
+async function kitchenStatus(orderId){
+  const rows=await query("SELECT status,printed_at FROM print_jobs WHERE order_id=$1 AND kind='pedido' ORDER BY id DESC LIMIT 1",[orderId]);
+  return rows.length?{status:rows[0].status,sentAt:rows[0].printed_at||''}:{status:'not_queued',sentAt:''};
+}
+async function latestOrders(){
+  const rows=await query('SELECT * FROM orders ORDER BY id DESC LIMIT 100');
+  const jobs=await query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' ORDER BY order_id,id DESC");
+  const byOrder=new Map(jobs.map(job=>[job.order_id,{status:job.status,sentAt:job.printed_at||''}]));
+  return rows.map(row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}}));
+}
+async function markPaymentPaid(order,transactionNsu,slug){
+  const stamp=now();
+  const rows=await query(`WITH updated AS (
+    UPDATE orders SET payment_status='paid',status='received',transaction_nsu=$1,payment_slug=$2,updated_at=$3
+    WHERE id=$4 AND payment_status='pending' RETURNING id
+  ), print AS (
+    INSERT INTO print_jobs(order_id,kind,status,created_at)
+    SELECT id,'pedido','awaiting_printer',$3 FROM updated RETURNING id
+  ), history AS (
+    INSERT INTO events(order_id,event,detail,created_at)
+    SELECT id,'payment_paid','Pagamento InfinitePay confirmado.',$3 FROM updated RETURNING id
+  ) SELECT id FROM updated`,[transactionNsu,slug,stamp,order.id]);
+  return rows.length>0;
+}
+function exportCsv(orders){
+  const fields=['id','created_at','customer','phone','fulfillment','status','payment','subtotal','discount','delivery_fee','total','coupon'];
+  return '\ufeff'+fields.join(';')+'\r\n'+orders.map(order=>fields.map(key=>'"'+String(order[key]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
+}
+async function publicRoutes(req,res,path,url){
+  if(req.method==='GET'&&path==='/api/bootstrap'){
+    const current=await settings(),shift=await service(current);
+    const products=shift.period==='closed'?
+      await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
+      await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
+    return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured,
+      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto'},products:products.map(productOut)});
+  }
+  if(req.method==='POST'&&path==='/api/coupon'){
+    const input=await body(req),rows=await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[clean(input.code).toUpperCase()]);
+    return rows.length?send(res,200,{code:rows[0].code,percent:rows[0].percent}):fail(res,404,'Cupom inválido ou inativo.');
+  }
+  if(req.method==='POST'&&path==='/api/orders'){
+    const input=await body(req),current=await settings(),shift=await service(current),period=shift.period;
+    if(!shift.acceptingOrders)return fail(res,409,'Pedidos indisponíveis neste horário. Consulte a próxima abertura no cardápio.');
+    const customer=clean(input.customer).slice(0,80),phone=clean(input.phone).replace(/\D/g,''),fulfillment=clean(input.fulfillment),address=clean(input.address).slice(0,180),reference=clean(input.reference).slice(0,100),payment=clean(input.payment).slice(0,40),notes=clean(input.notes).slice(0,350);
+    if(customer.length<2||phone.length<10||!['delivery','pickup'].includes(fulfillment)||!['Pix na entrega','Cartão na entrega','Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment))return fail(res,400,'Preencha nome, telefone, retirada ou entrega e pagamento.');
+    if(payment==='InfinitePay'&&!infinitePayConfigured)return fail(res,409,'InfinitePay aguarda a InfiniteTag da conta para ser ativada.');
+    if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
+    if(!Array.isArray(input.items)||!input.items.length||input.items.length>40)return fail(res,400,'Carrinho inválido.');
+    const ids=[...new Set(input.items.map(item=>Number(item.productId)))];
+    const available=await query("SELECT * FROM products WHERE active=1 AND quote_only=0 AND period IN ($1,'both') AND id=ANY($2::int[])",[period,ids]);
+    const byId=new Map(available.map(item=>[item.id,item]));
+    let subtotal=0;const items=[];
+    for(const entry of input.items){
+      const product=byId.get(Number(entry.productId)),qty=Number(entry.qty);
+      if(!product||!Number.isInteger(qty)||qty<1||qty>30)return fail(res,409,'Um item do carrinho não está disponível agora.');
+      const allowed=JSON.parse(product.extras||'[]');
+      const selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(extra=>extra.id===id)).filter(Boolean);
+      const unit=product.price+selected.reduce((sum,extra)=>sum+extra.price,0),lineTotal=unit*qty;
+      subtotal+=lineTotal;
+      items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,note:clean(entry.note).slice(0,120),image:product.image});
+    }
+    const couponCode=clean(input.coupon).toUpperCase();
+    const coupons=couponCode?await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[couponCode]):[];
+    if(couponCode&&!coupons.length)return fail(res,400,'Cupom inválido.');
+    const coupon=coupons[0],discount=coupon?Math.round(subtotal*coupon.percent/100):0;
+    const fee=fulfillment==='delivery'&&subtotal<Number(current.freeDeliveryAbove)?Number(current.deliveryFee):0;
+    const total=subtotal-discount+fee,token=randomBytes(18).toString('hex'),stamp=now();
+    const online=payment==='InfinitePay'||payment==='InfinitePay Demo',status=online?'awaiting_payment':'received';
+    const paymentStatus=payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery';
+    const rows=await query(`WITH new_order AS (
+      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18) RETURNING id
+    ), print AS (
+      INSERT INTO print_jobs(order_id,kind,status,created_at)
+      SELECT id,'pedido','awaiting_printer',$17 FROM new_order WHERE $19::boolean=false RETURNING id
+    ), history AS (
+      INSERT INTO events(order_id,event,detail,created_at)
+      SELECT id,'created',$20,$17 FROM new_order RETURNING id
+    ) SELECT id FROM new_order`,
+      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':'Pedido recebido pelo site.']);
+    const id=rows[0].id,code='#'+String(id).padStart(4,'0');
+    if(payment==='InfinitePay Demo')return send(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
+    if(payment==='InfinitePay'){
+      const paymentNsu=`YUME-${id}-${token.slice(0,8)}`;
+      await query('UPDATE orders SET payment_nsu=$1 WHERE id=$2',[paymentNsu,id]);
+      try{
+        const order=(await query('SELECT * FROM orders WHERE id=$1',[id]))[0];
+        const link=await createInfinitePayLink(orderOut(order,true));
+        await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,id]);
+        await event(id,'payment_link','Link InfinitePay criado.');
+        return send(res,201,{id,token,code,paymentUrl:link.url});
+      }catch(error){await event(id,'payment_error',error.message.slice(0,200));return send(res,201,{id,token,code,paymentError:'Não foi possível abrir o checkout agora. Consulte o pedido e tente novamente.'});}
+    }
+    return send(res,201,{id,token,code});
+  }
+  const publicOrder=path.match(/^\/api\/orders\/(\d+)$/);
+  if(req.method==='GET'&&publicOrder){
+    const rows=await query('SELECT * FROM orders WHERE id=$1',[Number(publicOrder[1])]);
+    const order=rows[0];if(!order||order.token!==url.searchParams.get('token'))return fail(res,404,'Pedido não encontrado.');
+    return send(res,200,{order:{...orderOut(order),kitchen:await kitchenStatus(order.id)},events:await query('SELECT event,created_at FROM events WHERE order_id=$1 ORDER BY id',[order.id])});
+  }
+  const payAgain=path.match(/^\/api\/orders\/(\d+)\/pay$/);
+  if(req.method==='POST'&&payAgain){
+    const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(payAgain[1])]))[0];
+    if(!order||order.token!==input.token||!['InfinitePay','InfinitePay Demo'].includes(order.payment))return fail(res,404,'Pedido não encontrado.');
+    if(['paid','demo_paid'].includes(order.payment_status))return send(res,200,{paid:true});
+    if(order.payment==='InfinitePay Demo')return send(res,200,{paymentUrl:`/pagamento-demo?pedido=${order.id}&chave=${order.token}`});
+    if(order.payment_url)return send(res,200,{paymentUrl:order.payment_url});
+    try{const link=await createInfinitePayLink(orderOut(order,true));await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,order.id]);await event(order.id,'payment_link','Link InfinitePay criado.');return send(res,200,{paymentUrl:link.url});}
+    catch{return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}
+  }
+  if(req.method==='POST'&&path==='/api/payments/demo/confirm'){
+    const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];
+    if(!order||order.token!==input.token||order.payment!=='InfinitePay Demo')return fail(res,404,'Pedido não encontrado.');
+    await query(`WITH updated AS (
+      UPDATE orders SET payment_status='demo_paid',status='received',updated_at=$1
+      WHERE id=$2 AND payment_status='demo_pending' RETURNING id
+    ), print AS (
+      INSERT INTO print_jobs(order_id,kind,status,created_at)
+      SELECT id,'pedido','awaiting_printer',$1 FROM updated RETURNING id
+    ), history AS (
+      INSERT INTO events(order_id,event,detail,created_at)
+      SELECT id,'payment_demo_paid','Pagamento simulado aprovado. Sem cobrança real.',$1 FROM updated RETURNING id
+    ) SELECT id FROM updated`,[now(),order.id]);
+    return send(res,200,{ok:true});
+  }
+  if(req.method==='POST'&&path==='/api/payments/verify'){
+    const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];
+    if(!order||order.token!==input.token||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
+    try{const result=await verifyInfinitePay(order,clean(input.transaction_nsu),clean(input.slug));if(result.paid)await markPaymentPaid(order,clean(input.transaction_nsu),clean(input.slug));return send(res,200,{paid:result.paid});}
+    catch{return fail(res,502,'Não foi possível verificar o pagamento agora.');}
+  }
+  if(req.method==='POST'&&path==='/api/payments/infinitepay/webhook'){
+    const input=await body(req),nsu=clean(input.order_nsu||input.data?.order_nsu),transaction=clean(input.transaction_nsu||input.data?.transaction_nsu),slug=clean(input.slug||input.invoice_slug||input.data?.slug||input.data?.invoice_slug);
+    const order=(await query('SELECT * FROM orders WHERE payment_nsu=$1',[nsu]))[0];
+    if(!order||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
+    try{const result=await verifyInfinitePay(order,transaction,slug);if(result.paid)await markPaymentPaid(order,transaction,slug);return send(res,200,{ok:true});}
+    catch{return fail(res,400,'Pagamento não verificado.');}
+  }
+  return null;
+}
+
+async function adminRoutes(req,res,path,url){
+  if(req.method==='POST'&&path==='/api/admin/login'){
+    if(!process.env.YUME_ADMIN_PASSWORD||!process.env.YUME_SESSION_SECRET)return fail(res,503,'Configure YUME_ADMIN_PASSWORD e YUME_SESSION_SECRET na Vercel.');
+    const input=await body(req);
+    if(clean(input.password)!==process.env.YUME_ADMIN_PASSWORD)return fail(res,401,'Senha incorreta.');
+    const expiry=String(Date.now()+12*60*60*1000);
+    const mac=createHmac('sha256',process.env.YUME_SESSION_SECRET).update(expiry).digest('hex');
+    res.setHeader('Set-Cookie',`yume_admin=${expiry}.${mac}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
+    return send(res,200,{ok:true});
+  }
+  if(req.method==='POST'&&path==='/api/admin/logout'){
+    res.setHeader('Set-Cookie','yume_admin=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
+    return send(res,200,{ok:true});
+  }
+  if(!path.startsWith('/api/admin/'))return null;
+  if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
+  if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
+  if(req.method==='GET'&&path==='/api/admin/dashboard'){
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND claimed_at<$1",[new Date(Date.now()-3*60_000).toISOString()]);
+    const [orders,products,current,specialDates,coupons,jobs]=await Promise.all([
+      latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
+      query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer FROM print_jobs j JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80')
+    ]);
+    const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
+    const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
+    const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
+    return send(res,200,{orders,products:products.map(productOut),settings:current,specialDates,
+      calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
+      payment:{infinitePayConfigured},appDownloadAvailable:true,cloudMode:true,coupons,jobs,
+      metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
+      period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
+  }
+  if(req.method==='GET'&&path==='/api/admin/calendar'){
+    const month=url.searchParams.get('month')||localStamp().date.slice(0,7);
+    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return fail(res,400,'Mês inválido.');
+    const [current,specialDates]=await Promise.all([settings(),dates()]);
+    return send(res,200,{month,days:calendarDays(Number(month.slice(0,4)),Number(month.slice(5,7)),current,specialDates),specialDates});
+  }
+  if(req.method==='PUT'&&path==='/api/admin/calendar'){
+    const input=await body(req),date=clean(input.date),name=clean(input.name),kind=clean(input.kind);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
+    await query('INSERT INTO special_dates(date,name,kind) VALUES($1,$2,$3) ON CONFLICT(date) DO UPDATE SET name=excluded.name,kind=excluded.kind',[date,name.slice(0,90),kind]);
+    return send(res,200,{ok:true});
+  }
+  if(req.method==='DELETE'&&path==='/api/admin/calendar'){
+    const date=url.searchParams.get('date');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return fail(res,400,'Data inválida.');
+    await query('DELETE FROM special_dates WHERE date=$1',[date]);return send(res,200,{ok:true});
+  }
+  const statusPath=path.match(/^\/api\/admin\/orders\/(\d+)\/status$/);
+  if(req.method==='PATCH'&&statusPath){
+    const input=await body(req),status=clean(input.status),id=Number(statusPath[1]);
+    if(!['received','preparing','ready','on_the_way','delivered','cancelled'].includes(status))return fail(res,400,'Status inválido.');
+    const order=(await query('SELECT * FROM orders WHERE id=$1',[id]))[0];
+    if(!order)return fail(res,404,'Pedido não encontrado.');
+    if(['InfinitePay','InfinitePay Demo'].includes(order.payment)&&!['paid','demo_paid'].includes(order.payment_status)&&status!=='cancelled')return fail(res,409,'Aguarde a confirmação do pagamento.');
+    if(status===order.status)return send(res,200,{ok:true});
+    const next={received:['preparing'],preparing:['ready'],ready:[order.fulfillment==='delivery'?'on_the_way':'delivered'],on_the_way:['delivered']};
+    if(status!=='cancelled'&&!next[order.status]?.includes(status))return fail(res,409,'Conclua a etapa atual antes de avançar o pedido.');
+    if(status==='cancelled'&&['delivered','cancelled'].includes(order.status))return fail(res,409,'Este pedido já foi finalizado.');
+    const updated=await query('UPDATE orders SET status=$1,updated_at=$2 WHERE id=$3 AND status=$4 RETURNING id',[status,now(),id,order.status]);
+    if(!updated.length)return fail(res,409,'O pedido mudou. Atualize a página.');
+    await event(id,'status',status);return send(res,200,{ok:true});
+  }
+  const reprint=path.match(/^\/api\/admin\/orders\/(\d+)\/reprint$/);
+  if(req.method==='POST'&&reprint){
+    const id=Number(reprint[1]),order=(await query('SELECT payment,payment_status FROM orders WHERE id=$1',[id]))[0];
+    if(!order)return fail(res,404,'Pedido não encontrado.');
+    if(['InfinitePay','InfinitePay Demo'].includes(order.payment)&&!['paid','demo_paid'].includes(order.payment_status))return fail(res,409,'Aguarde a confirmação do pagamento antes de imprimir.');
+    return send(res,201,{jobId:await enqueuePrint(id,'reimpressao')});
+  }
+  const receipt=path.match(/^\/api\/admin\/orders\/(\d+)\/receipt$/);
+  if(req.method==='GET'&&receipt){
+    const order=orderOut((await query('SELECT * FROM orders WHERE id=$1',[Number(receipt[1])]))[0],true);
+    if(!order)return fail(res,404,'Pedido não encontrado.');
+    const width=url.searchParams.get('width')||(await settings()).receiptWidth;
+    const content=buildReceipt(order,width,'Visualização');
+    if(url.searchParams.get('format')==='json')return send(res,200,content);
+    res.setHeader('Content-Type','text/plain; charset=utf-8');
+    return res.status(200).send(receiptText(content));
+  }
+  if(req.method==='GET'&&path==='/api/admin/receipt/sample')return send(res,200,buildReceipt(sampleOrder(),url.searchParams.get('width')||(await settings()).receiptWidth,'Exemplo de impressão'));
+  if(req.method==='GET'&&path==='/api/admin/export'){
+    const orders=await query('SELECT * FROM orders ORDER BY id DESC');
+    res.setHeader('Content-Type','text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition','attachment; filename="yume-pedidos.csv"');
+    return res.status(200).send(exportCsv(orders));
+  }
+  if(req.method==='GET'&&path==='/api/admin/printers'){
+    const current=await settings();
+    return send(res,200,{printers:current.printerName?[current.printerName]:[],error:'Escolha a impressora física no aplicativo Windows.'});
+  }
+  if(req.method==='PUT'&&path==='/api/admin/settings'){
+    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth'];
+    const proposed={...await settings()},entries=[];
+    for(const key of allowed){
+      if(!(key in input))continue;
+      const value=clean(input[key]);
+      if((key.endsWith('Start')||key.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))return fail(res,400,'Horário inválido.');
+      if(key==='periodOverride'&&!['auto','breakfast','dinner','closed'].includes(value))return fail(res,400,'Período inválido.');
+      if(key==='printMode'&&!['simulation','windows'].includes(value))return fail(res,400,'Modo de impressão inválido.');
+      if(key==='receiptWidth'&&!['50','58','80'].includes(value))return fail(res,400,'Largura inválida.');
+      if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
+      proposed[key]=value;entries.push([key,value]);
+    }
+    if(!(proposed.breakfastStart<proposed.breakfastEnd&&proposed.holidayBreakfastStart<proposed.holidayBreakfastEnd&&proposed.dinnerStart<proposed.dinnerEnd&&proposed.breakfastEnd<=proposed.dinnerStart&&proposed.holidayBreakfastEnd<=proposed.dinnerStart))return fail(res,400,'Os horários devem estar em ordem, sem sobreposição.');
+    if(entries.length){
+      const placeholders=entries.map((_,i)=>`($${i*2+1},$${i*2+2})`).join(',');
+      await query(`INSERT INTO settings(key,value) VALUES ${placeholders} ON CONFLICT(key) DO UPDATE SET value=excluded.value`,entries.flat());
+    }
+    return send(res,200,{settings:await settings()});
+  }
+  if(req.method==='PUT'&&path==='/api/admin/products'){
+    const input=await body(req),id=Number(input.id),price=Number(input.price);
+    if(!clean(input.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(input.period))return fail(res,400,'Produto inválido.');
+    const extras=Array.isArray(input.extras)?input.extras.filter(extra=>extra&&clean(extra.id)&&clean(extra.name)&&Number.isInteger(Number(extra.price))).map(extra=>({id:clean(extra.id),name:clean(extra.name),price:Number(extra.price)})):[];
+    const images=Array.isArray(input.images)?input.images.map(value=>clean(value).slice(0,200)).filter(value=>value.startsWith('/assets/')).slice(0,5):[];
+    const image=clean(input.image).slice(0,200);
+    const values=[clean(input.name).slice(0,100),clean(input.description).slice(0,350),price,clean(input.category).slice(0,60),input.period,image,clean(input.badge).slice(0,50),input.popular?1:0,input.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),input.quoteOnly?1:0];
+    if(id){
+      const updated=await query('UPDATE products SET name=$1,description=$2,price=$3,category=$4,period=$5,image=$6,badge=$7,popular=$8,active=$9,extras=$10,images=$11,quote_only=$12 WHERE id=$13 RETURNING id',[...values,id]);
+      return updated.length?send(res,200,{id}):fail(res,404,'Produto não encontrado.');
+    }
+    const created=await query('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id',values);
+    return send(res,201,{id:created[0].id});
+  }
+  if(req.method==='PUT'&&path==='/api/admin/coupons'){
+    const input=await body(req),code=clean(input.code).toUpperCase(),percent=Number(input.percent);
+    if(!/^[A-Z0-9]{3,16}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>50)return fail(res,400,'Cupom inválido.');
+    await query('INSERT INTO coupons(code,percent,active) VALUES($1,$2,$3) ON CONFLICT(code) DO UPDATE SET percent=excluded.percent,active=excluded.active',[code,percent,input.active?1:0]);
+    return send(res,200,{ok:true});
+  }
+  const claim=path==='/api/admin/prints/claim';
+  if(req.method==='POST'&&claim){
+    const input=await body(req),printerName=clean(input.printerName).slice(0,140),width=clean(input.width||'80');
+    if(!printerName||/^(fax|microsoft print to pdf|microsoft xps document writer|onenote)/i.test(printerName)||!['50','58','80'].includes(width))return fail(res,400,'Selecione uma impressora térmica física e a largura do papel.');
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND claimed_at<$1",[new Date(Date.now()-3*60_000).toISOString()]);
+    const jobs=await query(`WITH candidate AS (
+      SELECT id FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+    ) UPDATE print_jobs SET status='printing',attempts=attempts+1,printer=$1,claimed_at=$2,error=''
+    WHERE id IN (SELECT id FROM candidate) RETURNING *`,[printerName,now()]);
+    if(!jobs.length)return send(res,200,{job:null});
+    const job=jobs[0],order=orderOut((await query('SELECT * FROM orders WHERE id=$1',[job.order_id]))[0],true);
+    if(!order)return fail(res,404,'Pedido não encontrado para a comanda.');
+    return send(res,200,{job,receipt:buildReceipt(order,width,job.kind==='reimpressao'?'Reimpressão':'Primeira via')});
+  }
+  const finish=path.match(/^\/api\/admin\/prints\/(\d+)\/complete$/);
+  if(req.method==='POST'&&finish){
+    const input=await body(req),id=Number(finish[1]),status=input.success===true?'printed':input.printerUnavailable===true?'awaiting_printer':'error';
+    const jobs=await query("UPDATE print_jobs SET status=$1,error=$2,printed_at=$3 WHERE id=$4 AND status='printing' RETURNING order_id,printer",[status,status==='printed'?'':clean(input.error).slice(0,500),status==='printed'?now():'',id]);
+    if(!jobs.length)return fail(res,409,'Esta comanda não está em impressão. Confira a fila.');
+    await event(jobs[0].order_id,status==='printed'?'printed':status==='error'?'print_error':'printer_unavailable',status==='printed'?jobs[0].printer:clean(input.error).slice(0,200));
+    return send(res,200,{ok:true,status});
+  }
+  const retry=path.match(/^\/api\/admin\/prints\/(\d+)\/retry$/);
+  if(req.method==='POST'&&retry){
+    const rows=await query("UPDATE print_jobs SET status='awaiting_printer',attempts=0,error='' WHERE id=$1 AND status IN ('error','awaiting_printer') RETURNING id",[Number(retry[1])]);
+    return rows.length?send(res,200,{ok:true}):fail(res,409,'Esta comanda não pode ser reenviada agora.');
+  }
+  return fail(res,404,'Rota não encontrada.');
+}
+
+export default async function handleCloudApi(req,res){
+  res.setHeader('Cache-Control','no-store');
+  const url=new URL(req.url,'https://yume.local');
+  const rewrite=url.searchParams.get('route');
+  const path=rewrite?`/api/${rewrite.replace(/^\/+/, '')}`:url.pathname;
+  try{
+    if(path==='/download-app'||path==='/api/download-app'){
+      const destination=process.env.APP_DOWNLOAD_URL||'/downloads/Yume-Estacao-Online.zip';
+      if(!destination.startsWith('/')&&!/^https:\/\//.test(destination))return fail(res,500,'APP_DOWNLOAD_URL deve ser HTTPS ou um caminho interno.');
+      res.writeHead(302,{Location:destination,'Cache-Control':'no-store'});return res.end();
+    }
+    if(!path.startsWith('/api/'))return fail(res,404,'Rota não encontrada.');
+    await ensureDatabase();
+    const result=await publicRoutes(req,res,path,url);
+    if(result!==null)return result;
+    const admin=await adminRoutes(req,res,path,url);
+    return admin!==null?admin:fail(res,404,'Rota não encontrada.');
+  }catch(error){
+    console.error('Yume cloud:',error);
+    return fail(res,error instanceof SyntaxError?400:500,error instanceof SyntaxError?'JSON inválido.':'Erro interno.');
+  }
+}

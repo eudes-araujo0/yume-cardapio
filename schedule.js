@@ -1,0 +1,75 @@
+// Horários e feriados de Palmares/PE. Datas locais sempre em America/Sao_Paulo.
+const fixedHolidays = new Map([
+  ['01-01', 'Confraternização Universal'], ['03-06', 'Data Magna de Pernambuco'],
+  ['04-21', 'Tiradentes'], ['05-01', 'Dia do Trabalhador'],
+  ['06-09', 'Emancipação de Palmares'], ['06-24', 'São João em Palmares'],
+  ['09-07', 'Independência do Brasil'], ['10-12', 'Nossa Senhora Aparecida'],
+  ['11-02', 'Finados'], ['11-15', 'Proclamação da República'],
+  ['11-20', 'Consciência Negra'], ['12-08', 'Nossa Senhora da Conceição em Palmares'],
+  ['12-25', 'Natal']
+]);
+
+function easterSunday(year) {
+  const a=year%19,b=Math.floor(year/100),c=year%100,d=Math.floor(b/4),e=b%4;
+  const f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3);
+  const h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4;
+  const l=(32+2*e+2*i-h-k+7)%7,m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31),day=(h+l-7*m+114)%31+1;
+  return new Date(Date.UTC(year,month-1,day));
+}
+const iso = d => d.toISOString().slice(0,10);
+const shiftDay = (day, offset) => {const d=new Date(`${day}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+offset);return iso(d);};
+const thirdMondayJuly = year => {const first=new Date(Date.UTC(year,6,1)).getUTCDay();return `${year}-07-${String(1+(8-first)%7+14).padStart(2,'0')}`;};
+
+export function holidayFor(day, specialDates=[]) {
+  const override=specialDates.find(x=>x.date===day);
+  if(override) return override.kind==='regular'?null:{name:override.name,scope:'manual'};
+  const year=Number(day.slice(0,4));
+  if(day===thirdMondayJuly(year))return {name:'Dia dos Comerciários em Palmares',scope:'municipal'};
+  const goodFriday=easterSunday(year);goodFriday.setUTCDate(goodFriday.getUTCDate()-2);
+  if(day===iso(goodFriday))return {name:'Paixão de Cristo',scope:'nacional'};
+  const name=fixedHolidays.get(day.slice(5));
+  if(!name)return null;
+  const scope=['03-06'].includes(day.slice(5))?'estadual':['06-09','06-24','12-08'].includes(day.slice(5))?'municipal':'nacional';
+  return {name,scope};
+}
+export function dayPlan(day, settings, specialDates=[]) {
+  const holiday=holidayFor(day,specialDates);
+  const sunday=new Date(`${day}T12:00:00Z`).getUTCDay()===0;
+  const regularOverride=specialDates.some(x=>x.date===day&&x.kind==='regular');
+  const special=!regularOverride&&(!!holiday||sunday);
+  return {date:day,sunday,holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
+    breakfastEnd:special?settings.holidayBreakfastEnd:settings.breakfastEnd,
+    dinnerStart:settings.dinnerStart,dinnerEnd:settings.dinnerEnd};
+}
+export function localStamp(date=new Date()) {
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
+  return {date:`${parts.year}-${parts.month}-${parts.day}`,time:`${parts.hour}:${parts.minute}`,second:Number(parts.second)};
+}
+export function serviceAt(date,settings,specialDates=[]) {
+  const local=localStamp(date),plan=dayPlan(local.date,settings,specialDates);
+  const t=local.time;
+  let period=t>=plan.breakfastStart&&t<plan.breakfastEnd?'breakfast':t>=plan.dinnerStart&&t<plan.dinnerEnd?'dinner':'closed';
+  if(settings.periodOverride!=='auto')period=settings.periodOverride;
+  const browsePeriod=period==='closed'?'all':period;
+  let nextOpening='';
+  if(period==='closed') {
+    if(t<plan.breakfastStart)nextOpening=`Hoje às ${plan.breakfastStart} · café da manhã`;
+    else if(t<plan.dinnerStart)nextOpening=`Hoje às ${plan.dinnerStart} · sushi e jantar`;
+    else {const next=dayPlan(shiftDay(local.date,1),settings,specialDates);nextOpening=`Amanhã às ${next.breakfastStart} · café da manhã`;}
+  }
+  const tomorrow=dayPlan(shiftDay(local.date,1),settings,specialDates);
+  const nextOpeningByPeriod={
+    breakfast:t<plan.breakfastStart?`hoje às ${plan.breakfastStart}`:`amanhã às ${tomorrow.breakfastStart}`,
+    dinner:t<plan.dinnerStart?`hoje às ${plan.dinnerStart}`:`amanhã às ${tomorrow.dinnerStart}`
+  };
+  const nowSeconds=Number(t.slice(0,2))*3600+Number(t.slice(3))*60+local.second;
+  const boundaries=[plan.breakfastStart,plan.breakfastEnd,plan.dinnerStart,plan.dinnerEnd].map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
+  const nextTransitionMs=(Math.min(...boundaries,86400)-nowSeconds)*1000+150;
+  return {period,browsePeriod,plan,localTime:t,localDate:local.date,nextOpening,nextOpeningByPeriod,nextTransitionMs,acceptingOrders:period!=='closed'&&settings.openOrders==='true'};
+}
+
+export function calendarDays(year,month,settings,specialDates=[]) {
+  const days=new Date(Date.UTC(year,month,0)).getUTCDate();
+  return Array.from({length:days},(_,i)=>dayPlan(`${year}-${String(month).padStart(2,'0')}-${String(i+1).padStart(2,'0')}`,settings,specialDates));
+}

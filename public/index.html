@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#171916">
+  <meta name="description" content="Descubra o cardápio da Yume em Palmares, PE.">
+  <title>Yume — cardápio</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/gsap.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="site-body">
+  <div class="announcement"><span class="sparkle">✦</span> <span class="announcement-copy">YUME · PALMARES</span> <span class="sparkle">✦</span></div>
+  <header class="site-header">
+    <a class="brand" href="#inicio" aria-label="Yume, início"><img class="brand-profile" src="/assets/logo-perfil.png" alt=""><span class="brand-word">YUME<small>ORIENTAL & REGIONAL</small></span></a>
+    <nav class="site-nav" aria-label="Navegação principal"><a class="nav-menu-label" href="/cardapio">Cardápio</a><a href="#experiencia">Nossa cozinha</a><button id="track-nav" class="nav-link">Acompanhar pedido</button></nav>
+    <button id="cart-nav" class="header-cart" aria-label="Abrir carrinho"><svg class="bag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 8h15l-1 12h-13l-1-12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 9V6a3 3 0 0 1 6 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg> Meu pedido <span id="header-count" class="cart-count">0</span></button>
+    <button id="menu-toggle" class="menu-toggle" aria-label="Abrir menu">☰</button>
+  </header>
+  <main>
+    <section class="hero" id="inicio">
+      <div class="hero-image"></div><div class="hero-shade"></div>
+      <div class="hero-content"><div class="eyebrow hero-intro"><span class="eyebrow-line"></span> YUME · PALMARES</div><h1 class="hero-title">Sabores feitos<br><em>para você.</em></h1><p class="hero-description">Conheça o cardápio disponível agora.</p><div class="hero-actions"><a class="btn btn-primary hero-menu-link" href="/cardapio">Ver cardápio <span>↗</span></a><button id="hero-track" class="btn btn-ghost">Acompanhar pedido <span>→</span></button></div><div class="hero-proof"><span class="proof-stars">✦</span><span class="hero-proof-copy">Feito com carinho em Palmares</span></div><small class="service-hours hero-hours"></small><div class="hero-service-status" aria-live="polite"></div></div>
+      <div class="hero-side-label">YUME · PALMARES</div>
+      <div class="hero-scroll">ROLE PARA DESCOBRIR <span>↓</span></div>
+    </section>
+    <section class="feature-strip" aria-label="Destaques"><div><span class="feature-icon">✧</span><strong class="feature-title">Feito com cuidado</strong><small class="feature-detail">Ingredientes selecionados</small></div><div><span class="feature-icon">◷</span><strong class="feature-title">Do seu jeito</strong><small class="feature-detail">Escolha seus favoritos</small></div><div><span class="feature-icon">⌁</span><strong class="feature-title">Acompanhe tudo</strong><small class="feature-detail">Do pedido à entrega</small></div></section>
+    <section class="home-menu-teaser"><div><img class="brand-horizontal" src="/assets/logo-horizontal.png" alt="Yume Culinária Oriental e Regional"><span class="eyebrow dark-eyebrow teaser-eyebrow">CARDÁPIO YUME</span><h2>Escolha seu<br><em>próximo favorito.</em></h2><p>Explore os pratos disponíveis neste turno.</p><a class="btn btn-primary teaser-link" href="/cardapio">Abrir cardápio <span>↗</span></a></div><img class="home-menu-photo" src="/assets/logo-perfil.png" alt="Prato da Yume"></section>
+    <section class="experience" id="experiencia"><div class="experience-photo" role="img" aria-label="Prato da Yume"></div><div class="experience-copy"><span class="eyebrow experience-eyebrow">A COZINHA YUME</span><h2>Onde cada sabor<br><em>tem uma história.</em></h2><p>Pratos feitos com carinho para um momento especial.</p><a href="/cardapio" class="text-link experience-link">Descubra seus favoritos <span>↗</span></a><div class="experience-seal">夢 <small class="experience-seal-copy">FEITO PARA ENCANTAR</small></div></div></section>
+    <section class="closing-cta"><span class="eyebrow closing-eyebrow">SUA MESA ESTÁ PRONTA?</span><h2>Seu próximo favorito<br>está <em>a um clique.</em></h2><p class="closing-description"></p><a href="/cardapio" class="btn btn-primary closing-link">Ver cardápio <span>↗</span></a></section>
+  </main>
+  <footer class="site-footer"><a class="brand" href="#inicio"><img class="brand-profile" src="/assets/logo-perfil.png" alt=""><span class="brand-word">YUME<small>ORIENTAL & REGIONAL</small></span></a><p class="footer-description">Pratos feitos com carinho em Palmares.</p><div><a class="footer-menu-label" href="/cardapio">Cardápio</a><button id="footer-track">Acompanhar pedido</button><a href="/admin">Área administrativa</a></div><small>© <span id="year"></span> Yume · Demonstração fictícia</small></footer>
+  <button id="mobile-cart" class="mobile-cart hidden"><span>Ver meu pedido <b id="mobile-count">0 itens</b></span><strong id="mobile-total">R$ 0,00 →</strong></button>
+  <div id="overlay" class="overlay hidden"></div>
+  <aside id="cart-drawer" class="cart-drawer" aria-hidden="true"><div class="drawer-head"><div><span class="eyebrow dark-eyebrow">SEU MOMENTO YUME</span><h3>Meu pedido <span id="drawer-count">(0)</span></h3></div><button class="icon-close" data-close aria-label="Fechar">×</button></div><div id="cart-content" class="drawer-content"></div></aside>
+  <div id="product-modal" class="product-modal modal-shell" aria-hidden="true"></div>
+  <div id="track-modal" class="track-modal modal-shell" aria-hidden="true"><div class="track-content"><button class="icon-close modal-close" data-close aria-label="Fechar">×</button><div class="eyebrow dark-eyebrow">DO NOSSO FOGÃO ATÉ VOCÊ</div><h3>Acompanhe seu pedido</h3><div id="track-inner"></div></div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
+
