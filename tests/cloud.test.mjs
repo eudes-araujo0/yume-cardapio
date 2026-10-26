@@ -140,5 +140,63 @@ assert.equal((await request('GET',`/api/orders/${delivery.id}?token=${delivery.t
 response=await request('GET','/download-app');
 assert.equal(response.status,302);
 assert.equal(response.head.Location,'/downloads/Yume-Estacao-Online.zip');
+
+// Cada QR Code identifica apenas a mesa correspondente e compartilha a conta ativa.
+const tableDashboard=(await request('GET','/api/admin/dashboard',undefined,cookie)).result;
+assert.equal(tableDashboard.tables.length,10);
+assert.equal(new Set(tableDashboard.tables.map(table=>table.url)).size,10);
+assert.ok(tableDashboard.tables.every(table=>table.url.includes(`/cardapio?mesa=${table.number}&codigo=`)));
+const tableUrl=new URL(tableDashboard.tables[0].url);
+const tableCode=tableUrl.searchParams.get('codigo');
+assert.equal((await request('GET','/api/admin/tables/1/qr.svg')).status,401);
+const qr=await request('GET','/api/admin/tables/1/qr.svg',undefined,cookie);
+assert.equal(qr.status,200);
+assert.ok(qr.result.includes('<svg'));
+assert.equal((await request('GET','/api/tables/1?codigo=invalido')).status,404);
+assert.equal((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.total,0);
+
+const tableOrder={customer:'Ana na mesa',fulfillment:'table',tableNumber:1,tableCode,items:[{productId:breakfast.id,qty:1,extras:[],note:'Sem cebola'}]};
+response=await request('POST','/api/orders',tableOrder);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const firstTableOrder=response.result;
+response=await request('POST','/api/orders',{...tableOrder,customer:'Bruno na mesa',items:[{productId:breakfast.id,qty:2,extras:[],note:''}]});
+assert.equal(response.status,201,JSON.stringify(response.result));
+const secondTableOrder=response.result;
+const tableState=(await request('GET',`/api/tables/1?codigo=${tableCode}`)).result;
+assert.equal(tableState.orders.length,2);
+assert.equal(tableState.total,breakfast.price*3);
+assert.equal(tableState.session.status,'open');
+assert.equal((await request('GET',`/api/orders/${firstTableOrder.id}?token=${firstTableOrder.token}`)).result.order.kitchen.status,'awaiting_printer');
+assert.equal((await request('GET',`/api/orders/${secondTableOrder.id}?token=${secondTableOrder.token}`)).result.order.kitchen.status,'awaiting_printer');
+
+await query("UPDATE print_jobs SET status='printed' WHERE status='awaiting_printer' AND order_id NOT IN ($1,$2)",[firstTableOrder.id,secondTableOrder.id]);
+for(const id of [firstTableOrder.id,secondTableOrder.id]){
+  const printed=await request('POST','/api/admin/prints/claim',{printerName:'Cozinha 80 mm',width:'80'},cookie);
+  assert.equal(printed.status,200,JSON.stringify(printed.result));
+  assert.equal(printed.result.job.order_id,id);
+  assert.ok(printed.result.receipt.lines.some(line=>line.text.includes('MESA 01')));
+  assert.equal((await request('POST',`/api/admin/prints/${printed.result.job.id}/complete`,{success:true},cookie)).status,200);
+}
+const sessionId=tableState.session.id;
+response=await request('POST',`/api/admin/tables/sessions/${sessionId}/close`,{},cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.session.status,'billing');
+assert.equal((await request('POST','/api/orders',tableOrder)).status,409);
+const bill=await request('GET',`/api/admin/tables/sessions/${sessionId}/bill?width=80`,undefined,cookie);
+assert.equal(bill.status,200);
+assert.equal(bill.result.total,breakfast.price*3);
+assert.ok(bill.result.lines.some(line=>line.text.includes('MESA 01')));
+assert.ok(bill.result.lines.every(line=>line.text.length<=bill.result.columns));
+const billJob=await request('POST','/api/admin/prints/claim',{printerName:'Caixa 80 mm',width:'80'},cookie);
+assert.equal(billJob.result.job.kind,'conta_mesa');
+assert.equal(billJob.result.receipt.total,bill.result.total);
+assert.deepEqual(billJob.result.receipt.lines,bill.result.lines);
+assert.equal((await request('POST',`/api/admin/prints/${billJob.result.job.id}/complete`,{success:true},cookie)).status,200);
+response=await request('POST',`/api/admin/tables/sessions/${sessionId}/pay`,{method:'Pix'},cookie);
+assert.equal(response.status,200);
+assert.equal((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.session,null);
+response=await request('POST','/api/orders',tableOrder);
+assert.equal(response.status,201,JSON.stringify(response.result));
+assert.notEqual((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.session.id,sessionId);
 await pg.close();
-console.log('Cloud API: horários, pedido, comanda, status e reimpressão OK.');
+console.log('Cloud API: horários, pedidos, 10 mesas, QR Codes, cozinha e conta final OK.');

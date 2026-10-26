@@ -40,10 +40,10 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   add(`PEDIDO ${order.code}`, 'order');
   add(normalized(copy).toUpperCase(), 'tag');
   add(new Date(order.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), 'body');
-  add(`${order.period === 'breakfast' ? 'CAFÉ DA MANHÃ' : 'SUSHI & JANTAR'} · ${order.fulfillment === 'delivery' ? 'ENTREGA' : 'RETIRADA'}`, 'tag');
+  add(`${order.period === 'breakfast' ? 'CAFÉ DA MANHÃ' : 'SUSHI & JANTAR'} · ${order.fulfillment === 'table' ? `MESA ${String(order.table_number).padStart(2, '0')}` : order.fulfillment === 'delivery' ? 'ENTREGA' : 'RETIRADA'}`, 'tag');
   rule();
   field('Cliente', order.customer);
-  field('Telefone', order.phone);
+  if (order.phone) field('Telefone', order.phone);
   if (order.fulfillment === 'delivery') {
     field('Endereço', order.address);
     if (order.reference) field('Referência', order.reference);
@@ -84,6 +84,51 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
 }
 
 export const receiptText = receipt => receipt.lines.map(line => line.text).join('\r\n') + '\r\n';
+
+export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da mesa') {
+  const width = widths[Number(paperWidth)] ? Number(paperWidth) : 80;
+  const columns = widths[width];
+  const lines = [];
+  const add = (text = '', style = 'body') => {
+    for (const chunk of text.length > columns ? wrap(text, columns) : [text]) lines.push({ text: chunk, style });
+  };
+  const rule = () => add('-'.repeat(columns), 'rule');
+  const amount = (label, value, style = 'body') => {
+    const price = money(value);
+    const parts = wrap(label, columns - price.length - 1);
+    parts.slice(0, -1).forEach(part => add(part, style));
+    add(parts.at(-1).padEnd(columns - price.length) + price, style);
+  };
+  const valid = orders.filter(order => order.status !== 'cancelled');
+  const total = valid.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  add('YUME', 'brand');
+  add('CULINÁRIA ORIENTAL & REGIONAL', 'subtitle');
+  add('CONTA DE CONSUMO · NÃO FISCAL', 'subtitle');
+  rule();
+  add(`MESA ${String(table.table_number).padStart(2, '0')}`, 'order');
+  add(normalized(copy).toUpperCase(), 'tag');
+  add(new Date(table.opened_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), 'body');
+  if (table.responsible) add(`Responsável: ${normalized(table.responsible)}`);
+  rule();
+  for (const order of valid) {
+    add(`PEDIDO #${String(order.id).padStart(4, '0')} · ${normalized(order.customer)}`, 'section');
+    for (const item of order.items) {
+      amount(`${item.qty}x ${normalized(item.name)}`, item.lineTotal, 'item');
+      for (const extra of item.extras || []) wrap(`+ ${extra.name}`, columns, '  ').forEach(part => add(part, 'detail'));
+    }
+    add();
+  }
+  rule();
+  amount('TOTAL A PAGAR', total, 'total');
+  if (table.status === 'paid') add(`PAGO · ${normalized(table.payment_method)}`, 'tag');
+  else add('ACERTO NO CAIXA / COM A EQUIPE', 'tag');
+  rule();
+  add('CONFIRA OS ITENS CONSUMIDOS', 'footer');
+  add('DOCUMENTO NÃO FISCAL', 'footer');
+  add('Obrigado pela visita · Yume', 'footer');
+  add(); add();
+  return { width, columns, lines, total };
+}
 
 export function sampleOrder(createdAt = new Date().toISOString()) {
   return {

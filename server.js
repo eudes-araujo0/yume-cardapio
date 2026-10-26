@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import QRCode from 'qrcode';
 import { infinitePayReady, createInfinitePayLink, verifyInfinitePay } from './payments.js';
-import { buildReceipt, receiptText, sampleOrder } from './receipt.js';
+import { buildReceipt, buildTableBill, receiptText, sampleOrder } from './receipt.js';
 import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
 
@@ -24,18 +25,24 @@ CREATE TABLE IF NOT EXISTS print_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, ord
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, percent INTEGER NOT NULL, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, event TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS special_dates (date TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL);`);
+CREATE TABLE IF NOT EXISTS special_dates (date TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS table_codes (table_number INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS table_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, table_number INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', responsible TEXT DEFAULT '', opened_at TEXT NOT NULL, closed_at TEXT DEFAULT '', paid_at TEXT DEFAULT '', payment_method TEXT DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_table_active_session ON table_sessions(table_number) WHERE status IN ('open','billing');`);
+const seedTableCode=db.prepare('INSERT OR IGNORE INTO table_codes(table_number,token) VALUES(?,?)');
+for(let number=1;number<=10;number++)seedTableCode.run(number,randomBytes(24).toString('hex'));
 const productColumns=new Set(db.prepare('PRAGMA table_info(products)').all().map(x=>x.name));
 if(!productColumns.has('images'))db.exec("ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'");
 if(!productColumns.has('quote_only'))db.exec('ALTER TABLE products ADD COLUMN quote_only INTEGER DEFAULT 0');
 const printColumns=new Set(db.prepare('PRAGMA table_info(print_jobs)').all().map(x=>x.name));
 if(!printColumns.has('receipt_width'))db.exec("ALTER TABLE print_jobs ADD COLUMN receipt_width TEXT DEFAULT ''");
 if(!printColumns.has('sample_at'))db.exec("ALTER TABLE print_jobs ADD COLUMN sample_at TEXT DEFAULT ''");
+if(!printColumns.has('table_session_id'))db.exec('ALTER TABLE print_jobs ADD COLUMN table_session_id INTEGER');
 // Um processo interrompido não confirma se o Windows recebeu a comanda.
 // Exibir a ocorrência para revisão evita uma segunda via automática após uma queda.
 db.prepare("UPDATE print_jobs SET status='error',error='Impressão interrompida. Confira a impressora antes de tentar novamente.' WHERE status='printing'").run();
 const orderColumns = new Set(db.prepare('PRAGMA table_info(orders)').all().map(x=>x.name));
-for (const [name,type] of Object.entries({payment_status:"TEXT DEFAULT 'pay_on_delivery'",payment_url:"TEXT DEFAULT ''",payment_nsu:"TEXT DEFAULT ''",transaction_nsu:"TEXT DEFAULT ''",payment_slug:"TEXT DEFAULT ''",cash_change_for:'INTEGER DEFAULT 0',cash_change_due:'INTEGER DEFAULT 0',dispatched_at:"TEXT DEFAULT ''"})) {
+for (const [name,type] of Object.entries({payment_status:"TEXT DEFAULT 'pay_on_delivery'",payment_url:"TEXT DEFAULT ''",payment_nsu:"TEXT DEFAULT ''",transaction_nsu:"TEXT DEFAULT ''",payment_slug:"TEXT DEFAULT ''",cash_change_for:'INTEGER DEFAULT 0',cash_change_due:'INTEGER DEFAULT 0',dispatched_at:"TEXT DEFAULT ''",table_number:'INTEGER',table_session_id:'INTEGER'})) {
   if (!orderColumns.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
 }
 
@@ -148,6 +155,11 @@ function productOut(p) { return {...p, popular:!!p.popular, active:!!p.active, q
 function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured:infinitePayReady(s.infinitePayHandle),settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,deliveryFee:Number(s.deliveryFee),freeDeliveryAbove:Number(s.freeDeliveryAbove),estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto'},products:products.map(productOut)}; }
 function event(orderId,name,detail='') { db.prepare('INSERT INTO events (order_id,event,detail,created_at) VALUES (?,?,?,?)').run(orderId,name,detail,now()); }
 function orderOut(o,priv=false) { if(!o) return null; const r={...o,items:JSON.parse(o.items),code:'#'+String(o.id).padStart(4,'0')}; if(!priv) {delete r.token; delete r.phone; delete r.address; delete r.reference;} return r; }
+function tableLink(req,number,token){const origin=(process.env.PUBLIC_SITE_URL||'https://yume-cardapio.vercel.app').replace(/\/$/,'');return `${origin}/cardapio?mesa=${number}&codigo=${encodeURIComponent(token)}`;}
+function tableOrders(id){return db.prepare('SELECT * FROM orders WHERE table_session_id=? ORDER BY id').all(id).map(order=>orderOut(order,true));}
+function tableBill(session,width){return buildTableBill(session,tableOrders(session.id),width);}
+function tableDashboard(req){return db.prepare('SELECT table_number,token FROM table_codes ORDER BY table_number').all().map(code=>{const session=db.prepare("SELECT * FROM table_sessions WHERE table_number=? AND status IN ('open','billing') ORDER BY id DESC LIMIT 1").get(code.table_number)||null;const orders=session?tableOrders(session.id).filter(order=>order.status!=='cancelled'):[];return {number:code.table_number,url:tableLink(req,code.table_number,code.token),session,orderCount:orders.length,total:orders.reduce((sum,order)=>sum+order.total,0)};});}
+function tableHistory(){return db.prepare("SELECT s.*,COUNT(o.id) AS order_count,COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN o.total ELSE 0 END),0) AS total FROM table_sessions s LEFT JOIN orders o ON o.table_session_id=s.id WHERE s.status='paid' GROUP BY s.id ORDER BY s.id DESC LIMIT 30").all();}
 function kitchenStatus(orderId) { const job=db.prepare("SELECT status,printed_at FROM print_jobs WHERE order_id=? AND kind='pedido' ORDER BY id DESC LIMIT 1").get(orderId); return job?{status:job.status,sentAt:job.printed_at||''}:{status:'not_queued',sentAt:''}; }
 function latestOrders() {return db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 100').all().map(o=>({...orderOut(o,true),kitchen:kitchenStatus(o.id)}));}
 function finalizeDueDeliveries(){
@@ -180,17 +192,17 @@ async function processPrintQueue(){
     const s=allSettings();
     const jobs=db.prepare("SELECT * FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id ASC LIMIT 10").all();
     for(const job of jobs){
-      const isTest=job.kind==='teste';
-      const o=isTest?sampleOrder(job.sample_at):orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
+      const isTest=job.kind==='teste',isTableBill=['conta_mesa','reimpressao_conta'].includes(job.kind);
+      const o=isTest?sampleOrder(job.sample_at):isTableBill?db.prepare('SELECT * FROM table_sessions WHERE id=?').get(job.table_session_id):orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
       if(!o)continue;
-      const receipt=buildReceipt(o,isTest?job.receipt_width:s.receiptWidth,isTest?'Exemplo de impressão':job.kind==='reimpressao'?'Reimpressão':'Primeira via');
-      const receiptPath=path.join(receiptDir,`${isTest?'teste':'pedido-'+o.id}-via-${job.id}.txt`);
-      const receiptJson=path.join(receiptDir,`${isTest?'teste':'pedido-'+o.id}-via-${job.id}.json`);
+      const receipt=isTableBill?tableBill(o,s.receiptWidth):buildReceipt(o,isTest?job.receipt_width:s.receiptWidth,isTest?'Exemplo de impressão':job.kind==='reimpressao'?'Reimpressão':'Primeira via');
+      const receiptPath=path.join(receiptDir,`${isTest?'teste':isTableBill?'mesa-'+o.table_number:'pedido-'+o.id}-via-${job.id}.txt`);
+      const receiptJson=path.join(receiptDir,`${isTest?'teste':isTableBill?'mesa-'+o.table_number:'pedido-'+o.id}-via-${job.id}.json`);
       fs.writeFileSync(receiptPath,receiptText(receipt),'utf8');
       fs.writeFileSync(receiptJson,JSON.stringify(receipt),'utf8');
       if(s.printMode==='simulation'&&!isTest){
         db.prepare("UPDATE print_jobs SET status='simulated',attempts=attempts+1,error=? WHERE id=?").run('Modo de demonstração: comanda gerada, sem impressora física.',job.id);
-        event(o.id,'print_simulated',String(job.id));
+        if(!isTableBill)event(o.id,'print_simulated',String(job.id));
         continue;
       }
       if(!s.printerName||virtualPrinter(s.printerName)){
@@ -201,13 +213,13 @@ async function processPrintQueue(){
       const result=await runPowerShell(path.join(root,'print-job.ps1'),['-Path',receiptJson,'-PrinterName',s.printerName,'-WidthMm',String(receipt.width)]);
       if(result.ok){
         db.prepare("UPDATE print_jobs SET status='printed',error='',printed_at=? WHERE id=?").run(now(),job.id);
-        if(!isTest)event(o.id,'printed',s.printerName);
+        if(!isTest&&!isTableBill)event(o.id,'printed',s.printerName);
       } else if(result.code===3){
         db.prepare("UPDATE print_jobs SET status='awaiting_printer',attempts=MAX(0,attempts-1),error=? WHERE id=?").run('Impressora indisponível. A comanda ficará pendente até ela voltar.',job.id);
       } else {
         const retry=job.attempts+1<3;
         db.prepare('UPDATE print_jobs SET status=?,error=? WHERE id=?').run(retry?'pending':'error',result.error.slice(0,500),job.id);
-        if(!isTest)event(o.id,retry?'print_retry':'print_error',result.error.slice(0,200));
+        if(!isTest&&!isTableBill)event(o.id,retry?'print_retry':'print_error',result.error.slice(0,200));
       }
     }
   } catch(e) { console.error('Falha na fila de impressão:',e); }
@@ -221,25 +233,38 @@ function exportCsv(){const orders=db.prepare('SELECT * FROM orders ORDER BY id D
 async function handle(req,res){
   finalizeDueDeliveries();
   const url=new URL(req.url,'http://localhost'); const p=url.pathname;
+  const tablePath=p.match(/^\/api\/tables\/(\d+)$/);
+  if(req.method==='GET'&&tablePath){
+    const number=Number(tablePath[1]),token=clean(url.searchParams.get('codigo'));
+    const code=number>=1&&number<=10?db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(number):null;
+    if(!code||code.token!==token)return fail(res,404,'QR Code da mesa não encontrado.');
+    const session=db.prepare("SELECT * FROM table_sessions WHERE table_number=? AND status IN ('open','billing') ORDER BY id DESC LIMIT 1").get(number)||null;
+    const orders=session?tableOrders(session.id).filter(order=>order.status!=='cancelled'):[];
+    return json(res,200,{number,session:session?{id:session.id,status:session.status,responsible:session.responsible,openedAt:session.opened_at}:null,orders:orders.map(order=>({code:order.code,customer:order.customer,status:order.status,items:order.items,total:order.total})),total:orders.reduce((sum,order)=>sum+order.total,0)});
+  }
   if(req.method==='GET'&&p==='/api/bootstrap') return json(res,200,publicBootstrap());
   if(req.method==='POST'&&p==='/api/coupon'){const b=await body(req);const c=db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(clean(b.code).toUpperCase());return c?json(res,200,{code:c.code,percent:c.percent}):fail(res,404,'Cupom inválido ou inativo.');}
   if(req.method==='POST'&&p==='/api/orders'){
     const b=await body(req),s=allSettings(),period=currentPeriod(s);
     if(s.openOrders!=='true'||period==='closed') return fail(res,409,'O cardápio está fechado neste horário.');
-    const customer=clean(b.customer).slice(0,80),phone=clean(b.phone).replace(/\D/g,''),fulfillment=clean(b.fulfillment),address=clean(b.address).slice(0,180),reference=clean(b.reference).slice(0,100),payment=clean(b.payment).slice(0,40),notes=clean(b.notes).slice(0,350);
-    if(customer.length<2||phone.length<10||!['delivery','pickup'].includes(fulfillment)||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test')return fail(res,400,'Preencha nome, telefone, retirada ou entrega e pagamento.');
+    const customer=clean(b.customer).slice(0,80),phone=clean(b.phone).replace(/\D/g,''),fulfillment=clean(b.fulfillment),address=clean(b.address).slice(0,180),reference=clean(b.reference).slice(0,100),payment=fulfillment==='table'?'Pagamento na mesa':clean(b.payment).slice(0,40),notes=clean(b.notes).slice(0,350);
+    const tableMode=fulfillment==='table',tableNumber=Number(b.tableNumber),tableCode=clean(b.tableCode);
+    if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');
+    if(tableMode){const code=Number.isInteger(tableNumber)&&tableNumber>=1&&tableNumber<=10?db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(tableNumber):null;if(!code||code.token!==tableCode)return fail(res,403,'QR Code da mesa inválido.');}
     if(payment==='InfinitePay'&&!infinitePayReady(s.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>40)return fail(res,400,'Carrinho inválido.');
     let subtotal=0; const items=[];
     for(const entry of b.items){const product=db.prepare("SELECT * FROM products WHERE id=? AND active=1 AND quote_only=0 AND period IN (?,'both')").get(Number(entry.productId),period);const qty=Number(entry.qty);if(!product||!Number.isInteger(qty)||qty<1||qty>30)return fail(res,409,'Um item do carrinho não está disponível agora.');const allowed=JSON.parse(product.extras||'[]');const selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(x=>x.id===id)).filter(Boolean);const unit=product.price+selected.reduce((n,x)=>n+x.price,0);const lineTotal=unit*qty;subtotal+=lineTotal;items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,note:clean(entry.note).slice(0,120),image:product.image});}
-    const couponCode=clean(b.coupon).toUpperCase();const coupon=couponCode?db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(couponCode):null;if(couponCode&&!coupon)return fail(res,400,'Cupom inválido.');
+    const couponCode=tableMode?'':clean(b.coupon).toUpperCase();const coupon=couponCode?db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(couponCode):null;if(couponCode&&!coupon)return fail(res,400,'Cupom inválido.');
     const discount=coupon?Math.round(subtotal*coupon.percent/100):0;const fee=fulfillment==='delivery'&&subtotal<Number(s.freeDeliveryAbove)?Number(s.deliveryFee):0;const total=subtotal-discount+fee;const token=randomBytes(18).toString('hex');const stamp=now();
     const cashChangeFor=payment==='Dinheiro na entrega'?Math.round(Number(b.cashChangeFor||0)*100):0;
     if(payment==='Dinheiro na entrega'&&(!Number.isSafeInteger(cashChangeFor)||cashChangeFor<0||cashChangeFor>10000000||cashChangeFor>0&&cashChangeFor<total))return fail(res,400,'Informe um valor para troco igual ou maior que o total.');
     const onlinePayment=payment==='InfinitePay'||payment==='InfinitePay Demo';
     const status=onlinePayment?'awaiting_payment':'preparing';
-    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total));
+    let tableSessionId=null;
+    if(tableMode){db.prepare("INSERT OR IGNORE INTO table_sessions(table_number,status,responsible,opened_at) VALUES(?,'open',?,?)").run(tableNumber,customer,stamp);const session=db.prepare("SELECT id,status FROM table_sessions WHERE table_number=? AND status IN ('open','billing')").get(tableNumber);if(!session||session.status!=='open')return fail(res,409,'A conta desta mesa está sendo fechada. Fale com a equipe.');tableSessionId=session.id;}
+    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,tableMode?'pay_at_table':payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total),tableMode?tableNumber:null,tableSessionId);
     const id=Number(row.lastInsertRowid);const code='#'+String(id).padStart(4,'0');event(id,'created',status==='awaiting_payment'?'Aguardando pagamento InfinitePay.':'Pedido recebido pelo site.');
     if(payment==='InfinitePay Demo')return json(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
     if(payment==='InfinitePay'){
@@ -261,8 +286,18 @@ async function handle(req,res){
   if(p.startsWith('/api/admin/')){
     if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
     if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
+    const tableQr=p.match(/^\/api\/admin\/tables\/(\d+)\/qr\.svg$/);
+    if(req.method==='GET'&&tableQr){const number=Number(tableQr[1]),code=db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(number);if(number<1||number>10||!code)return fail(res,404,'Mesa não encontrada.');const svg=await QRCode.toString(tableLink(req,number,code.token),{type:'svg',errorCorrectionLevel:'M',margin:2,width:440,color:{dark:'#193428',light:'#FFFFFF'}});return text(res,200,svg,'image/svg+xml; charset=utf-8');}
+    const tableBillPath=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/bill$/);
+    if(req.method==='GET'&&tableBillPath){const session=db.prepare('SELECT * FROM table_sessions WHERE id=?').get(Number(tableBillPath[1]));return session?json(res,200,tableBill(session,url.searchParams.get('width')||allSettings().receiptWidth)):fail(res,404,'Conta da mesa não encontrada.');}
+    const tableClose=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/close$/);
+    if(req.method==='POST'&&tableClose){const id=Number(tableClose[1]),stamp=now();const result=db.prepare("UPDATE table_sessions SET status='billing',closed_at=? WHERE id=? AND status='open' AND EXISTS(SELECT 1 FROM orders WHERE table_session_id=? AND status<>'cancelled')").run(stamp,id,id);if(!result.changes)return fail(res,409,'A mesa está vazia ou a conta já foi fechada.');db.prepare("INSERT INTO print_jobs(order_id,table_session_id,kind,status,created_at) VALUES(NULL,?,'conta_mesa','pending',?)").run(id,stamp);queueMicrotask(processPrintQueue);return json(res,200,{ok:true,sessionId:id});}
+    const tablePay=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/pay$/);
+    if(req.method==='POST'&&tablePay){const b=await body(req),method=clean(b.method);if(!['Dinheiro','Pix','Cartão'].includes(method))return fail(res,400,'Escolha Dinheiro, Pix ou Cartão.');const result=db.prepare("UPDATE table_sessions SET status='paid',paid_at=?,payment_method=? WHERE id=? AND status='billing'").run(now(),method,Number(tablePay[1]));return result.changes?json(res,200,{ok:true}):fail(res,409,'Feche a conta antes de registrar o pagamento.');}
+    const tableReprint=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/reprint$/);
+    if(req.method==='POST'&&tableReprint){const id=Number(tableReprint[1]),session=db.prepare('SELECT status FROM table_sessions WHERE id=?').get(id);if(!session||session.status==='open')return fail(res,409,'Feche a conta antes de reimprimir.');const job=db.prepare("INSERT INTO print_jobs(order_id,table_session_id,kind,status,created_at) VALUES(NULL,?,'reimpressao_conta','pending',?)").run(id,now());queueMicrotask(processPrintQueue);return json(res,201,{jobId:Number(job.lastInsertRowid)});}
     if(req.method==='GET'&&p==='/api/admin/dashboard'){
-      const orders=latestOrders();const today=localStamp().date;const todayOrders=orders.filter(o=>localStamp(new Date(o.created_at)).date===today);const revenue=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).reduce((n,o)=>n+o.total,0);const count=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).length;const jobs=db.prepare('SELECT j.*,o.customer FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,products:db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all().map(productOut),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured:infinitePayReady(settings.infinitePayHandle)},appDownloadAvailable:fs.existsSync(appZip),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:orders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
+      const orders=latestOrders();const today=localStamp().date;const todayOrders=orders.filter(o=>localStamp(new Date(o.created_at)).date===today);const revenue=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).reduce((n,o)=>n+o.total,0);const count=todayOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status)).length;const jobs=db.prepare('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,products:db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all().map(productOut),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured:infinitePayReady(settings.infinitePayHandle)},appDownloadAvailable:fs.existsSync(appZip),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,tables:tableDashboard(req),tableHistory:tableHistory(),metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:orders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
     }
     if(req.method==='GET'&&p==='/api/admin/calendar'){
       const ym=url.searchParams.get('month')||localStamp().date.slice(0,7);

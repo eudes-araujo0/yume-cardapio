@@ -3,10 +3,15 @@ const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const statusText={awaiting_payment:'Aguardando pagamento',received:'Pedido recebido',preparing:'Em preparo',ready:'Pronto para você',on_the_way:'A caminho',delivered:'Entregue',cancelled:'Cancelado'};
 const menuTwo=document.body.classList.contains('menu-two');
+const tableParams=new URLSearchParams(location.search);
+const tableMode=!menuTwo&&location.pathname==='/cardapio'&&tableParams.has('mesa');
+const tableNumber=Number(tableParams.get('mesa'));
+const tableCode=tableParams.get('codigo')||'';
+const cartStorageKey=tableMode?`yume_table_cart_${tableNumber}`:'yume_cart';
 const menuReturnPath=menuTwo?'/cardapio-02':'/cardapio';
 if(menuTwo)localStorage.setItem('yume_menu_mode','02');
 else if(location.pathname==='/cardapio')localStorage.setItem('yume_menu_mode','01');
-const state={bootstrap:null,category:'Todos',sectionActiveCategory:'Todos',sectionLockUntil:0,periodFilter:'all',query:'',cart:JSON.parse(localStorage.getItem('yume_cart')||'[]'),coupon:null,checkout:false,fulfillment:'delivery',track:null,trackTimer:null,periodTimer:null};
+const state={bootstrap:null,category:'Todos',sectionActiveCategory:'Todos',sectionLockUntil:0,periodFilter:'all',query:'',cart:JSON.parse(localStorage.getItem(cartStorageKey)||'[]'),coupon:null,checkout:false,fulfillment:tableMode?'table':'delivery',table:null,tableError:'',track:null,trackTimer:null,periodTimer:null};
 const menuTwoUsesSections=()=>menuTwo&&matchMedia('(max-width: 760px), (min-width: 981px)').matches;
 const pageThemes={
   breakfast:{
@@ -21,8 +26,24 @@ const pageThemes={
 };
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json();}catch{d={error:'Erro de conexão.'};}if(!r.ok)throw new Error(d.error||'Não foi possível concluir.');return d;}
-function persist(){localStorage.setItem('yume_cart',JSON.stringify(state.cart));renderCartBadge();}
+function persist(){localStorage.setItem(cartStorageKey,JSON.stringify(state.cart));renderCartBadge();}
 function activeProducts(){return state.bootstrap?.products||[];}
+function canOrderNow(){return !!state.bootstrap?.acceptingOrders&&(!tableMode||!!state.table&&!state.tableError&&state.table.session?.status!=='billing');}
+function renderTableContext(){
+  const el=$('#table-context');if(!el||!tableMode)return;
+  el.classList.remove('hidden');
+  if(state.tableError){el.innerHTML=`<span class="table-context-kicker">ATENDIMENTO NA MESA</span><h2>QR Code não reconhecido</h2><p>${esc(state.tableError)} Peça ajuda à equipe.</p>`;return;}
+  const table=state.table,session=table?.session,closed=session?.status==='billing';
+  const orders=table?.orders||[];
+  el.innerHTML=`<div><span class="table-context-kicker">YUME · ATENDIMENTO NO SALÃO</span><h2>Mesa ${String(tableNumber).padStart(2,'0')}</h2><p>${closed?'A conta foi fechada. Faça o acerto com a equipe.':session?'Escolha mais pratos. Cada pedido será enviado à cozinha e somado à sua mesa.':'Escolha seus pratos. O pagamento será feito ao final, com a equipe.'}</p></div><div class="table-context-account"><strong>${closed?'Conta a pagar':'Consumo da mesa'} · ${money(table?.total||0)}</strong><small>${orders.length} pedido(s) ${closed?'· aguardando pagamento':'· comanda compartilhada'}</small>${orders.length?`<details><summary>Ver itens consumidos</summary>${orders.flatMap(order=>order.items.map(item=>`<div><span>${item.qty}× ${esc(item.name)}</span><b>${money(item.lineTotal)}</b></div>`)).join('')}</details>`:''}</div>`;
+}
+async function refreshTable(){
+  if(!tableMode)return;
+  try{state.table=await api(`/api/tables/${tableNumber}?codigo=${encodeURIComponent(tableCode)}`);state.tableError='';}
+  catch(error){state.table=null;state.tableError=error.message;}
+  renderTableContext();
+  if($('#cart-drawer')?.classList.contains('open')&&!state.checkout)renderCart();
+}
 function cartItemTotal(i){const p=activeProducts().find(x=>x.id===i.productId);if(!p)return 0;const extras=(p.extras||[]).filter(x=>i.extras.includes(x.id));return (p.price+extras.reduce((n,x)=>n+x.price,0))*i.qty;}
 function cartSubtotal(){return state.cart.reduce((n,i)=>n+cartItemTotal(i),0);}
 function cartDiscount(){return state.coupon?Math.round(cartSubtotal()*state.coupon.percent/100):0;}
@@ -135,9 +156,9 @@ function syncMenuTwoCategoryOnScroll(){if(!menuTwoUsesSections()||state.query||D
 function scrollToMenuTwoCategory(category){const needsRender=state.category!=='Todos'||!!state.query;state.category='Todos';state.sectionLockUntil=Date.now()+850;if(state.query){state.query='';document.querySelectorAll('#menu-search,#menu-two-mobile-search').forEach(input=>input.value='');}if(needsRender)renderMenu();highlightMenuTwoCategory(category);const heading=category==='Todos'?$('#menu-grid'):[...document.querySelectorAll('#menu-grid [data-category-heading]')].find(el=>el.dataset.categoryHeading===category);const offset=matchMedia('(max-width: 760px)').matches?117:164;if(heading)window.scrollTo({top:window.scrollY+heading.getBoundingClientRect().top-offset,behavior:'smooth'});setTimeout(syncMenuTwoCategoryOnScroll,900);}
 function showProduct(id){
   const p=activeProducts().find(x=>x.id===Number(id));if(!p)return;
-  const closed=!state.bootstrap.acceptingOrders||p.quoteOnly,photos=p.images?.length?p.images:[p.image],el=$('#product-modal');
+  const closed=!canOrderNow()||p.quoteOnly,photos=p.images?.length?p.images:[p.image],el=$('#product-modal');
   const opening=state.bootstrap.nextOpeningByPeriod?.[p.period]||state.bootstrap.nextOpening?.toLowerCase()||'no próximo horário';
-  const unavailableReason=state.bootstrap.period==='closed'?`Este prato pode ser pedido ${opening}.`:'Pedidos pausados pelo restaurante.';
+  const unavailableReason=tableMode&&state.tableError?'Leia novamente o QR Code da mesa ou peça ajuda à equipe.':tableMode&&state.table?.session?.status==='billing'?'A conta desta mesa já foi fechada. Fale com a equipe.':state.bootstrap.period==='closed'?`Este prato pode ser pedido ${opening}.`:'Pedidos pausados pelo restaurante.';
   const notice=p.quoteOnly?'Consulte o valor e a disponibilidade com a equipe.':unavailableReason;
   const quantity=`<div class="detail-qty"><button type="button" data-detail-qty-change="-1" aria-label="Diminuir quantidade">−</button><strong data-detail-qty>1</strong><button type="button" data-detail-qty-change="1" aria-label="Aumentar quantidade">+</button></div>`;
   const addButton=`<button type="button" class="btn btn-primary" data-add-product ${closed?'disabled':''}>${closed?'Indisponível agora':`Adicionar <span data-detail-total>${money(p.price)}</span>`}</button>`;
@@ -194,9 +215,37 @@ function setupPaymentFields(){
   setTimeout(syncCashFields,0);
 }
 const originalRenderCart=renderCart;
-renderCart=function(){originalRenderCart();if(menuTwo&&!state.cart.length&&matchMedia('(min-width: 981px)').matches){$('#cart-content').innerHTML=`<div class="menu-two-cart-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M11 17h26l-2 24H13l-2-24Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 19v-7a6 6 0 0 1 12 0v7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Sacola vazia</span></div><div class="menu-two-cart-summary"><div><span>Subtotal</span><b>R$ 0,00</b></div><div><span>Taxa de entrega</span><b>R$ 0,00</b></div><div class="total"><span>Total</span><b>R$ 0,00</b></div></div><div class="menu-two-cart-coupon"><span>⌑</span><div><strong>Tem um cupom?</strong><small>Você poderá aplicá-lo após escolher um item.</small></div></div><button class="menu-two-cart-disabled" type="button" disabled>Sacola vazia</button>`;}setupPaymentFields();};
+function renderTableCart(){
+  if(!state.cart.length){originalRenderCart();return;}
+  const el=$('#cart-content'),summary=`<div class="cart-summary"><div class="summary-line"><span>Novos itens · mesa ${String(tableNumber).padStart(2,'0')}</span><strong>${money(cartSubtotal())}</strong></div><div class="summary-line total"><span>Este pedido</span><strong>${money(cartSubtotal())}</strong></div></div>`;
+  if(!state.checkout){
+    el.innerHTML=`${cartLines()}${summary}<button id="go-checkout" class="btn btn-primary drawer-checkout" ${canOrderNow()?'':'disabled'}>${canOrderNow()?'Enviar pedido à cozinha':'Pedidos indisponíveis'} <span>→</span></button><p class="track-note">Sem cobrança agora. O consumo será somado à conta da mesa e pago ao final.</p>`;
+    $('#go-checkout').onclick=()=>{state.checkout=true;renderCart();};return;
+  }
+  el.innerHTML=`<form id="checkout-form" class="checkout-form"><button type="button" id="checkout-back" class="checkout-back">← Voltar ao pedido</button><div class="eyebrow dark-eyebrow">PEDIDO NA MESA ${String(tableNumber).padStart(2,'0')}</div><h4>Enviar para a cozinha</h4><label>Seu nome<input name="customer" required minlength="2" maxlength="80" autocomplete="given-name" placeholder="Como podemos chamar você?"></label><label>Observações para a cozinha<textarea name="notes" maxlength="350" placeholder="Ex.: sem cebola, ponto da carne..."></textarea></label><div class="checkout-note">Cada novo pedido gera uma comanda na cozinha. O pagamento de todos os itens será feito ao fechar a conta com a equipe.</div>${summary}<div id="checkout-error" class="form-error"></div><button class="btn btn-primary checkout-confirm" type="submit" ${canOrderNow()?'':'disabled'}>Confirmar pedido <span>${money(cartSubtotal())} →</span></button></form>`;
+  $('#checkout-back').onclick=()=>{state.checkout=false;renderCart();};
+  $('#checkout-form').onsubmit=submitOrder;
+}
+renderCart=function(){if(tableMode){renderTableCart();return;}originalRenderCart();if(menuTwo&&!state.cart.length&&matchMedia('(min-width: 981px)').matches){$('#cart-content').innerHTML=`<div class="menu-two-cart-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M11 17h26l-2 24H13l-2-24Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 19v-7a6 6 0 0 1 12 0v7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Sacola vazia</span></div><div class="menu-two-cart-summary"><div><span>Subtotal</span><b>R$ 0,00</b></div><div><span>Taxa de entrega</span><b>R$ 0,00</b></div><div class="total"><span>Total</span><b>R$ 0,00</b></div></div><div class="menu-two-cart-coupon"><span>⌑</span><div><strong>Tem um cupom?</strong><small>Você poderá aplicá-lo após escolher um item.</small></div></div><button class="menu-two-cart-disabled" type="button" disabled>Sacola vazia</button>`;}setupPaymentFields();};
 async function applyCoupon(){const code=$('#coupon-input').value.trim();if(!code){state.coupon=null;renderCart();return;}try{state.coupon=await api('/api/coupon',{method:'POST',body:JSON.stringify({code})});renderCart();toast('Cupom aplicado!');}catch(e){toast(e.message);}}
-async function submitOrder(e){e.preventDefault();const form=e.currentTarget;const submit=form.querySelector('[type=submit]');submit.disabled=true;const data=Object.fromEntries(new FormData(form).entries());if(data.needsChange!=='yes')data.cashChangeFor='0';data.fulfillment=state.fulfillment;data.coupon=state.coupon?.code||'';data.items=state.cart.map(i=>({productId:i.productId,qty:i.qty,extras:i.extras,note:i.note}));try{const result=await api('/api/orders',{method:'POST',body:JSON.stringify(data)});const saved=JSON.parse(localStorage.getItem('yume_orders')||'[]');saved.unshift({id:result.id,token:result.token,code:result.code});localStorage.setItem('yume_orders',JSON.stringify(saved.slice(0,12)));state.cart=[];state.coupon=null;state.checkout=false;persist();closePanels();history.replaceState(null,'',`${menuReturnPath}?pedido=${result.id}&chave=${result.token}`);if(result.paymentUrl){location.href=result.paymentUrl;return;}await loadOrder(result.id,result.token);openPanel('#track-modal');toast(`Pedido ${result.code} recebido!`);}catch(err){$('#checkout-error').textContent=err.message;submit.disabled=false;}}
+async function submitOrder(e){
+  e.preventDefault();const form=e.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;
+  const data=Object.fromEntries(new FormData(form).entries());
+  if(data.needsChange!=='yes')data.cashChangeFor='0';
+  data.fulfillment=state.fulfillment;data.coupon=tableMode?'':state.coupon?.code||'';
+  if(tableMode){data.tableNumber=tableNumber;data.tableCode=tableCode;data.payment='Pagamento na mesa';data.phone='';}
+  data.items=state.cart.map(i=>({productId:i.productId,qty:i.qty,extras:i.extras,note:i.note}));
+  try{
+    const result=await api('/api/orders',{method:'POST',body:JSON.stringify(data)});
+    const saved=JSON.parse(localStorage.getItem('yume_orders')||'[]');saved.unshift({id:result.id,token:result.token,code:result.code});localStorage.setItem('yume_orders',JSON.stringify(saved.slice(0,12)));
+    state.cart=[];state.coupon=null;state.checkout=false;persist();closePanels();
+    const next=new URLSearchParams(tableMode?{mesa:String(tableNumber),codigo:tableCode}:{});next.set('pedido',result.id);next.set('chave',result.token);
+    history.replaceState(null,'',`${menuReturnPath}?${next}`);
+    if(result.paymentUrl){location.href=result.paymentUrl;return;}
+    if(tableMode)await refreshTable();
+    await loadOrder(result.id,result.token);openPanel('#track-modal');toast(tableMode?`Pedido ${result.code} enviado à cozinha!`:`Pedido ${result.code} recebido!`);
+  }catch(err){$('#checkout-error').textContent=err.message;submit.disabled=false;}
+}
 function recentOrders(){try{return JSON.parse(localStorage.getItem('yume_orders')||'[]');}catch{return []}}
 function showTrackStart(){state.track=null;$('#track-inner').innerHTML=`<div class="track-form"><p>Pedidos feitos neste celular ficam disponíveis aqui.</p>${recentOrders().map(o=>`<button class="recent-order" data-track="${o.id}" data-token="${esc(o.token)}"><strong>${esc(o.code)}</strong><span>Ver andamento →</span></button>`).join('')}<p>Tem o link do pedido? Abra-o neste aparelho para acompanhar.</p></div>`;openPanel('#track-modal');}
 async function loadOrder(id,token){try{const d=await api(`/api/orders/${id}?token=${encodeURIComponent(token)}`);state.track={id,token,data:d};renderTracking();clearInterval(state.trackTimer);state.trackTimer=setInterval(()=>refreshTracking(),5000);}catch(e){toast(e.message);}}
@@ -208,6 +257,15 @@ renderTracking=function(){
   const order=state.track?.data?.order;if(!order)return;
   const head=$('#track-inner .tracking-status h4');
   if(head&&order.status==='delivered'&&order.fulfillment==='pickup')head.textContent='Retirado';
+  if(order.fulfillment==='table'){
+    if(head&&order.status==='ready')head.textContent='Pronto para servir';
+    if(head&&order.status==='delivered')head.textContent='Servido à mesa';
+    const description=$('#track-inner .tracking-status p');
+    if(description&&order.status==='ready')description.textContent='A cozinha finalizou. Nossa equipe levará o prato à sua mesa.';
+    if(description&&order.status==='delivered')description.textContent='Bom apetite! O consumo continua na conta da sua mesa.';
+    const bottom=$('#track-inner .track-bottom span');if(bottom)bottom.textContent=`Mesa ${String(order.table_number).padStart(2,'0')} · ${order.items.reduce((sum,item)=>sum+item.qty,0)} item(ns)`;
+    const last=$('#track-inner .timeline-step:last-child strong');if(last)last.textContent='Servido';
+  }
   const last=$('#track-inner .timeline-step:last-child strong');
   if(last&&order.fulfillment==='pickup')last.textContent='Retirado';
   if(order.status==='on_the_way'&&order.dispatched_at){
@@ -239,4 +297,4 @@ if(menuTwo){
   window.addEventListener('scroll',()=>{if(!sectionFrame)sectionFrame=requestAnimationFrame(()=>{sectionFrame=0;syncMenuTwoCategoryOnScroll();});},{passive:true});
   window.addEventListener('resize',()=>{syncMenuTwoCart();if(!state.cart.length)renderCart();syncMenuTwoCategoryOnScroll();});
 }
-(async()=>{try{state.bootstrap=await api('/api/bootstrap');renderMenu();renderCartBadge();schedulePeriodTransition();const params=new URLSearchParams(location.search);if(params.has('pedido')&&params.has('chave')){if(params.has('transaction_nsu')&&params.has('slug')){try{await api('/api/payments/verify',{method:'POST',body:JSON.stringify({id:params.get('pedido'),token:params.get('chave'),transaction_nsu:params.get('transaction_nsu'),slug:params.get('slug')})});}catch(e){toast(e.message);}}await loadOrder(params.get('pedido'),params.get('chave'));openPanel('#track-modal');}setInterval(refreshMenu,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshMenu();});if(window.gsap){if(document.querySelector('.hero-title'))gsap.fromTo('.hero-intro,.hero-title,.hero-description,.hero-actions,.hero-proof',{opacity:0,y:24},{opacity:1,y:0,duration:.8,stagger:.12,ease:'power3.out'});if(document.querySelector('.hero-image'))gsap.fromTo('.hero-image',{scale:1.09},{scale:1.03,duration:2,ease:'power2.out'});}}catch(e){document.body.classList.add('theme-ready');if(document.querySelector('#menu-empty')){$('#menu-empty').classList.remove('hidden');$('#menu-empty').textContent='Não foi possível carregar o cardápio. Atualize a página.';}toast(e.message);}})();
+(async()=>{try{state.bootstrap=await api('/api/bootstrap');if(tableMode)await refreshTable();renderMenu();renderCartBadge();schedulePeriodTransition();const params=new URLSearchParams(location.search);if(params.has('pedido')&&params.has('chave')){if(params.has('transaction_nsu')&&params.has('slug')){try{await api('/api/payments/verify',{method:'POST',body:JSON.stringify({id:params.get('pedido'),token:params.get('chave'),transaction_nsu:params.get('transaction_nsu'),slug:params.get('slug')})});}catch(e){toast(e.message);}}await loadOrder(params.get('pedido'),params.get('chave'));openPanel('#track-modal');}setInterval(refreshMenu,15000);if(tableMode)setInterval(refreshTable,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshMenu();refreshTable();}});if(window.gsap){if(document.querySelector('.hero-title'))gsap.fromTo('.hero-intro,.hero-title,.hero-description,.hero-actions,.hero-proof',{opacity:0,y:24},{opacity:1,y:0,duration:.8,stagger:.12,ease:'power3.out'});if(document.querySelector('.hero-image'))gsap.fromTo('.hero-image',{scale:1.09},{scale:1.03,duration:2,ease:'power2.out'});}}catch(e){document.body.classList.add('theme-ready');if(document.querySelector('#menu-empty')){$('#menu-empty').classList.remove('hidden');$('#menu-empty').textContent='Não foi possível carregar o cardápio. Atualize a página.';}toast(e.message);}})();
