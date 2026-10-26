@@ -4,6 +4,7 @@
   "rewrites": [
     {"source": "/", "destination": "/index.html"},
     {"source": "/cardapio", "destination": "/menu.html"},
+    {"source": "/cardapio-02", "destination": "/menu-02.html"},
     {"source": "/admin", "destination": "/admin.html"},
     {"source": "/pagamento-demo", "destination": "/payment-demo.html"},
     {"source": "/pagamento/retorno", "destination": "/menu.html"},
