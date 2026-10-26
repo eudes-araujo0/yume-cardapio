@@ -15,8 +15,8 @@
 .menu-two .menu-page-banner{height:300px;padding:29px 37px 31px;border-radius:13px;background:#233a2d;display:flex;flex-direction:column;justify-content:flex-end;box-shadow:0 22px 52px #19322020}
 .menu-two .menu-page-banner:after{inset:0;width:100%;opacity:1;background:linear-gradient(90deg,rgba(16,26,20,.83) 0%,rgba(16,26,20,.36) 65%,rgba(16,26,20,.12)),url('/assets/menu-temaki.jpg') center 46%/cover no-repeat}
 .menu-two .menu-page-banner.morning-banner:after{background:linear-gradient(90deg,rgba(16,26,20,.78),rgba(16,26,20,.18)),url('/assets/cuscuz-recheado-1.jpeg') center 47%/cover no-repeat}
-.menu-two .menu-page-banner.closed-banner:before{content:'';position:absolute;inset:0 50% 0 0;background:url('/assets/cuscuz-recheado-1.jpeg') center/cover no-repeat;opacity:.8;z-index:0}
-.menu-two .menu-page-banner.closed-banner:after{inset:0 0 0 50%;width:50%;background:url('/assets/menu-temaki.jpg') center/cover no-repeat;opacity:.85}
+.menu-two .menu-page-banner.closed-banner:before{content:'';position:absolute;inset:0 50% 0 0;background:linear-gradient(90deg,#0c1a12b8,#0c1a1233),url('/assets/cuscuz-recheado-1.jpeg') center/cover no-repeat;z-index:0}
+.menu-two .menu-page-banner.closed-banner:after{inset:0 0 0 50%;width:50%;background:linear-gradient(90deg,#0c1a1255,#0c1a1222),url('/assets/menu-temaki.jpg') center/cover no-repeat}
 .menu-two .menu-page-banner.closed-banner{background:linear-gradient(90deg,#1d2b22,#273a2d)}
 .menu-two .menu-page-banner.closed-banner>*{text-shadow:0 2px 10px #0008}
 .menu-two .menu-page-banner h1{font-size:clamp(38px,4.7vw,64px);letter-spacing:-.045em;max-width:700px;margin:8px 0 8px}
@@ -103,7 +103,8 @@
   .menu-two .site-header .brand-word{font-size:19px}
   .menu-two .header-cart{width:42px;height:40px;padding:0}
   .menu-two-main{padding:96px 12px 65px}
-  .menu-two .menu-page-banner{height:205px;padding:19px 18px 18px;border-radius:9px}
+  .menu-two .menu-page-banner{height:auto;min-height:260px;padding:19px 18px 18px;border-radius:9px}
+  .menu-two .menu-page-banner.closed-banner{min-height:310px}
   .menu-two .menu-page-banner h1{font-size:34px;margin:6px 0}
   .menu-two .menu-page-banner p{font-size:10px;line-height:1.45}
   .menu-two .menu-page-banner .service-hours{font-size:9px;line-height:1.35;margin-top:6px}
