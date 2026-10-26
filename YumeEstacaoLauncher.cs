@@ -20,7 +20,6 @@ internal static class YumeEstacaoLauncher
             var start = new ProcessStartInfo("powershell.exe", "-NoProfile -STA -NonInteractive -ExecutionPolicy Bypass -File \"" + station + "\"");
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
-            start.WindowStyle = ProcessWindowStyle.Hidden;
             start.WorkingDirectory = folder;
             start.EnvironmentVariables["YUME_CLOUD_URL"] = "https://yume-cardapio.vercel.app";
             Process.Start(start);
