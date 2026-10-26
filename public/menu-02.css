@@ -218,3 +218,94 @@
   .menu-two-bottom-nav b{position:absolute;top:4px;left:calc(50% + 8px);display:grid;place-items:center;min-width:17px;height:17px;padding:0 3px;border-radius:10px;background:#b65a45;color:#fff;font-size:9px}
 }
 @media(max-width:380px){.menu-two .product-card{grid-template-columns:minmax(0,1fr) 98px}.menu-two .product-image{min-height:89px}.menu-two-service-chip{width:81px;font-size:9px}.menu-two .availability{padding-right:89px}}
+
+/* Vitrine desktop inspirada na composição da loja de referência. */
+@media(min-width:981px){
+  .menu-two{background:#f8f8fa}
+  .menu-two .announcement{display:none}
+  .menu-two .site-header,.menu-two .site-header:not(.scrolled),.menu-two .site-header.scrolled{top:0;height:97px;display:flex;justify-content:flex-start;gap:26px;padding:0 max(24px,calc((100vw - 1116px)/2));background:#fff;border:0;box-shadow:none;color:#343a35}
+  .menu-two .site-header .brand-word{display:none}
+  .menu-two .site-header .brand{order:0}
+  .menu-two .site-header .brand-profile{width:56px;height:56px;border:0;object-fit:contain}
+  .menu-two-mobile-search{order:1;display:flex;align-items:center;gap:10px;flex:0 1 407px;height:42px;padding:0 14px;border-radius:8px;background:#f6f6f7;color:#c34842}
+  .menu-two-mobile-search svg{width:18px;height:18px;flex:none}
+  .menu-two-mobile-search input{min-width:0;width:100%;height:100%;border:0;outline:0;background:transparent;color:#393d39;font:500 14px var(--font)}
+  .menu-two-mobile-search input::placeholder{color:#858985}
+  .menu-two .site-nav{order:2;gap:29px;margin-left:auto;color:#777c77;font-size:13px;font-weight:500}
+  .menu-two .site-nav a:first-child{color:#b95149;font-weight:700}
+  .menu-two .site-nav .menu-two-nav-switch{font-size:11px;white-space:nowrap}
+  .menu-two .header-cart{order:3;width:45px;height:42px;padding:0;justify-content:center;gap:0;border:0;background:none;font-size:0}
+  .menu-two .header-cart .bag-icon{width:22px;height:22px}
+  .menu-two .header-cart .cart-count{position:absolute;top:5px;right:0;width:18px;height:18px;margin:0;font-size:9px}
+  .menu-two-main{padding:97px 24px 74px}
+  .menu-two-shell{max-width:1116px}
+  .menu-two .menu-page-banner{height:248px;padding:0;border-radius:5px;box-shadow:none}
+  .menu-two .menu-page-banner>*{display:none!important}
+  .menu-two .menu-page-banner:after{inset:0;width:100%;background:url('/assets/menu-yakisoba.jpg') center 51%/cover no-repeat;opacity:1}
+  .menu-two .menu-page-banner.morning-banner:after{background:url('/assets/cuscuz-recheado-1.jpeg') center 46%/cover no-repeat}
+  .menu-two .menu-page-banner.closed-banner:before{display:none}
+  .menu-two .menu-page-banner.closed-banner:after{inset:0;width:100%;background:url('/assets/menu-yakisoba.jpg') center 51%/cover no-repeat;opacity:1}
+  .menu-two-store{display:grid;grid-template-columns:136px minmax(0,1fr) 260px;align-items:start;gap:22px;min-height:127px;margin:-19px 0 0;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none}
+  .menu-two-store-logo{grid-column:1;width:124px;height:124px;margin:0 0 0 12px;border:8px solid #fff;box-shadow:none;z-index:2}
+  .menu-two-store-copy{grid-column:2;padding-top:38px}
+  .menu-two-store-copy .eyebrow,.menu-two .menu-two-tagline{display:none}
+  .menu-two-store-copy h2{margin:0;font:700 22px var(--font);letter-spacing:-.025em}
+  .menu-two-store-copy h2 small{display:block;margin:8px 0 0;font-size:12px;font-weight:500;letter-spacing:0;color:#6f766f}
+  .menu-two .availability{margin-top:9px}
+  .menu-two .availability strong{font-size:12px;color:#315e41}
+  .menu-two.orders-closed .availability strong{color:#bd514d}
+  .menu-two .availability p{display:inline;margin-left:8px;font-size:11px}
+  .menu-two-service-chip{display:inline-block;margin-top:5px;padding:3px 6px;background:#eff4f3;color:#567784;font-size:10px}
+  .menu-two-delivery-info{grid-column:3;grid-row:1;display:flex;align-items:center;gap:10px;min-height:68px;margin-top:44px;padding:9px 12px;border:1px solid #e3e3e3;border-radius:0;background:#fff}
+  .menu-two-delivery-info svg{width:22px;height:22px;flex:none;color:#373e39}
+  .menu-two-delivery-info span{display:grid;gap:3px}
+  .menu-two-delivery-info strong{font-size:12px;color:#292f2b}
+  .menu-two-delivery-info small{font-size:10px;color:#818982}
+  .menu-two-switch{display:none}
+  .menu-two-layout{grid-template-columns:minmax(0,1fr) 260px;gap:24px;margin:0}
+  .menu-two .section-head{display:none}
+  .menu-two .period-tabs{margin:0;padding:6px 10px;gap:6px;background:#fff;border-bottom:1px solid #e5e6e8;border-radius:0}
+  .menu-two .period-tabs button{padding:7px 11px;font-size:10px;border-radius:0}
+  .menu-two .menu-toolbar{top:97px;z-index:14;display:block;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;background:#fff}
+  .menu-two .menu-toolbar .menu-search{display:none}
+  .menu-two .category-tabs{height:54px;gap:0;align-items:stretch;padding:0;scrollbar-width:none}
+  .menu-two .category-tabs::-webkit-scrollbar{display:none}
+  .menu-two .category-tabs button{padding:0 20px;border-bottom:2px solid transparent;font-size:13px;line-height:52px;color:#777d78}
+  .menu-two .category-tabs button.active{border-color:#c14843;color:#2d322e;font-weight:700}
+  .menu-two .product-grid{background:#f8f8fa}
+  .menu-two .period-divider{display:none}
+  .menu-two-category-heading{margin:0;padding:17px 12px 12px;border:0}
+  .menu-two-category-heading strong{font:600 18px var(--font);color:#515b53}
+  .menu-two-category-heading small{display:none}
+  .menu-two .product-card{grid-template-columns:minmax(0,1fr) 137px;min-height:117px;margin:0;border:0;border-bottom:1px solid #e8e8eb;border-radius:0;box-shadow:none}
+  .menu-two .product-card:hover{transform:none;background:#fefefe;box-shadow:none;border-color:#d5d9d5}
+  .menu-two .product-image{min-height:92px;height:92px;margin:12px 12px 12px 0;border-radius:0}
+  .menu-two .product-badge{display:none}
+  .menu-two .product-body{padding:16px 10px 13px 12px}
+  .menu-two .product-category{display:none}
+  .menu-two .product-body h3{font:700 15px var(--font);margin:0 0 6px}
+  .menu-two .product-body p{font-size:13px;line-height:1.35;color:#69716a}
+  .menu-two .product-bottom{padding-top:6px}
+  .menu-two .product-bottom strong{font-size:13px}
+  .menu-two .add-btn{width:27px;height:27px;font-size:17px;background:#f1f4ef}
+  .menu-two #cart-drawer{top:97px;height:auto;max-height:calc(100vh - 97px);min-height:0;margin-top:-14px;overflow:auto;border:1px solid #e2e2e2;border-radius:0;box-shadow:none}
+  .menu-two #cart-drawer .drawer-head{padding:17px 12px;border-bottom:1px solid #e5e5e6}
+  .menu-two #cart-drawer .drawer-head .eyebrow{display:none}
+  .menu-two #cart-drawer .drawer-head h3{font:700 15px var(--font);margin:0}
+  .menu-two #cart-drawer .drawer-content{padding:0;overflow:auto}
+  .menu-two-cart-empty{display:grid;place-items:center;gap:10px;min-height:150px;color:#a6a9a6;font-size:14px}
+  .menu-two-cart-empty svg{width:43px;height:43px}
+  .menu-two-cart-summary{display:grid;gap:5px;padding:13px 12px 16px;border-top:1px solid #e7e7e7;border-bottom:1px solid #e7e7e7;color:#888d89;font-size:12px}
+  .menu-two-cart-summary>div{display:flex;justify-content:space-between}
+  .menu-two-cart-summary b{font-weight:500}
+  .menu-two-cart-summary .total{margin-top:6px;color:#292e2b;font-size:14px;font-weight:700}
+  .menu-two-cart-summary .total b{font-weight:700}
+  .menu-two-cart-coupon{display:flex;align-items:center;gap:9px;padding:13px 12px;border-bottom:1px solid #e7e7e7}
+  .menu-two-cart-coupon>span{font-size:21px;color:#626b63}
+  .menu-two-cart-coupon div{display:grid;gap:2px}
+  .menu-two-cart-coupon strong{font-size:11px}
+  .menu-two-cart-coupon small{font-size:10px;color:#888d89}
+  .menu-two-cart-disabled{width:calc(100% - 24px);min-height:43px;margin:12px;border:0;border-radius:3px;background:#cc6866;color:#fff;font-size:12px;font-weight:700;opacity:.8}
+  .menu-two #cart-drawer .cart-line,.menu-two #cart-drawer .coupon-row,.menu-two #cart-drawer .cart-summary,.menu-two #cart-drawer .drawer-checkout,.menu-two #cart-drawer .track-note,.menu-two #cart-drawer .checkout-form{margin-left:12px;margin-right:12px}
+  .menu-two #cart-drawer .cart-line:first-child{margin-top:13px}
+}
