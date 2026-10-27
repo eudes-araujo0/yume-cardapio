@@ -323,7 +323,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,201,{jobId:rows[0].id});
   }
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
-    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer='Estação web' AND claimed_at<$2) OR (printer<>'Estação web' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows]=await Promise.all([
       latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
       query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory()
@@ -452,7 +452,7 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='POST'&&claim){
     const input=await body(req),printerName=clean(input.printerName).slice(0,140),width=clean(input.width||'80');
     if(!printerName||/^(fax|microsoft print to pdf|microsoft xps document writer|onenote)/i.test(printerName)||!['58','80'].includes(width))return fail(res,400,'Selecione 58 ou 80 mm para a impressão térmica.');
-    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer='Estação web' AND claimed_at<$2) OR (printer<>'Estação web' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const jobs=await query(`WITH candidate AS (
       SELECT id FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE print_jobs SET status='printing',attempts=attempts+1,printer=$1,claimed_at=$2,error=''
