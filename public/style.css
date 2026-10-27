@@ -22,16 +22,16 @@
 .receipt-size-picker{display:flex;align-items:center;gap:12px;font-size:11px;font-weight:700;margin:12px 0}.receipt-size-picker select{width:auto;min-width:110px;padding:9px 12px;border:1px solid #dce1d8;background:#fff}
 .receipt-preview-wrap{background:#e9ebe6;padding:24px 12px;overflow:auto;max-height:58vh;margin-bottom:18px}
 .thermal-sheet{box-sizing:border-box;width:80mm;min-height:80mm;margin:auto;padding:3mm 2mm 6mm;background:#fff;color:#111;box-shadow:0 12px 30px #1b211d25}
-.thermal-sheet.thermal-58{width:58mm}.thermal-sheet.thermal-50{width:50mm}
+.thermal-sheet.thermal-58{width:58mm}
 .thermal-line{min-height:1.35em;white-space:pre;font:11px/1.35 Consolas,'Courier New',monospace}
-.thermal-58 .thermal-line,.thermal-50 .thermal-line{font-size:10px}
+.thermal-58 .thermal-line{font-size:10px}
 .thermal-line.brand{font:700 29px/1.15 Arial,sans-serif;letter-spacing:.16em;margin:1mm 0 1mm}
 .thermal-line.subtitle{font-size:9px;letter-spacing:.02em;font-weight:700}
 .thermal-line.rule{color:#555}.thermal-line.order{font:700 20px/1.25 Arial,sans-serif;margin:1mm 0}
 .thermal-line.tag,.thermal-line.section,.thermal-line.item,.thermal-line.note{font-weight:700}
 .thermal-line.summary{font-size:10px;font-weight:700}
 .thermal-line.total{font-size:11px;font-weight:800;border-top:1px solid #111;padding-top:1mm;margin-top:1mm}
-.thermal-58 .thermal-line.total,.thermal-50 .thermal-line.total{font-size:10px}
+.thermal-58 .thermal-line.total{font-size:10px}
 .thermal-line.footer{text-align:center;font-size:9px}.thermal-line.detail{color:#333}
 .brand-profile{display:block;width:38px;height:38px;object-fit:cover;border-radius:50%;flex:none;border:1px solid #ffffff55}.admin-sidebar .brand-profile{width:34px;height:34px}.site-footer .brand-profile{width:42px;height:42px}.brand-horizontal{display:block;width:min(380px,100%);height:auto;object-fit:contain}.login-brand .brand-horizontal{width:min(390px,100%);margin-bottom:8px}.home-menu-teaser .brand-horizontal{width:min(300px,75%);margin-bottom:34px;mix-blend-mode:multiply}
 @media(max-width:760px){.brand-profile{width:32px;height:32px}.home-menu-teaser .brand-horizontal{width:min(260px,80%);margin-bottom:25px}}
@@ -113,7 +113,7 @@
 @media(max-width:760px){
   .header-cart .cart-count{top:-8px;right:-8px;margin:0}
 }
-.thermal-logo{display:block;width:100%;height:auto;margin:0 0 2mm}.thermal-50 .thermal-logo,.thermal-58 .thermal-logo{margin-bottom:1mm}
+.thermal-logo{display:block;width:100%;height:auto;margin:0 0 2mm}.thermal-58 .thermal-logo{margin-bottom:1mm}
 
 .orders-table .order-head-row td{border-bottom:0;padding-bottom:11px}.orders-table .order-expanded-row td{padding:0 17px 18px;border-bottom:1px solid #dfe4d9;background:#fbfcf8}.orders-table .order-expanded-row:hover{background:#fbfcf8}.order-expanded{display:grid;grid-template-columns:minmax(250px,1.15fr) minmax(260px,1fr);gap:22px;padding:15px 18px;background:#f6f8f3;border-left:3px solid #a7bbaa}.order-subtitle{display:block;font-size:9px;font-weight:800;letter-spacing:.15em;color:#5d705c;margin-bottom:10px}.order-item-line{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:7px 0;border-bottom:1px solid #e6ebe3}.order-item-line:last-of-type{border-bottom:0}.order-item-line strong{font-size:11px}.order-item-line small{font-size:10px!important;color:#777f73!important;line-height:1.45}.order-item-line b{font-size:11px;white-space:nowrap}.order-general-note{margin-top:11px;font-size:10px;line-height:1.5;color:#5c6558}.order-operation{display:flex;flex-direction:column;align-items:flex-start;gap:9px}.order-operation .order-subtitle{margin-bottom:0}.order-operation>small{font-size:10px!important;line-height:1.5;color:#758071!important}.order-flow{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}.order-flow span{padding:5px 7px;background:#e9ece6;color:#8b9488;font-size:9px}.order-flow span.done{background:#dce9dc;color:#34553b;font-weight:700}.order-operation .btn{min-height:33px;font-size:10px}.status-pill.not_queued,.status-pill.awaiting_printer,.status-pill.pending{background:#fff1d9;color:#956828}.status-pill.printed{background:#e3f0e5;color:#3f7549}.status-pill.simulated{background:#edf0f5;color:#61748b}.status-pill.error{background:#fae6e0;color:#a5533a}
 .tracking-kitchen{display:flex;justify-content:space-between;gap:16px;padding:13px 14px;background:#eaf0e9;border-left:3px solid #7a9a7b;margin:4px 0 15px;font-size:10px;line-height:1.5}.tracking-kitchen span{text-align:right;color:#45614a}.tracking-items{padding:13px 0 8px;border-top:1px solid #e4e7de}.tracking-items>strong{display:block;font-size:11px;margin-bottom:8px}.tracking-items>div{display:flex;justify-content:space-between;gap:12px;font-size:10px;padding:7px 0;border-bottom:1px solid #eff0eb}.tracking-items b{white-space:nowrap}
@@ -131,7 +131,6 @@
 .table-qr-heading b{display:block;color:#233b2c;font-size:25px;letter-spacing:-.05em}
 .table-qr-image{width:min(100%,180px);aspect-ratio:1;object-fit:contain;margin:7px auto 2px}
 .table-qr-print p{margin:1px 0 4px;color:#344335;font-size:11px;font-weight:600}
-.table-qr-print>small{display:block;max-width:100%;color:#888e87;font-size:7px;overflow-wrap:anywhere}
 .table-card-control{display:grid;gap:8px;padding:14px 16px;border-top:1px solid #ecece5}
 .table-card-control>strong{font-size:14px}
 .table-card-control>small{color:#777f76;font-size:11px}
@@ -166,5 +165,4 @@
   body.printing-table-codes .table-qr-heading b{font-size:16pt}
   body.printing-table-codes .table-qr-image{width:30mm;height:30mm;margin:0}
   body.printing-table-codes .table-qr-print p{font-size:8pt;margin:0}
-  body.printing-table-codes .table-qr-print>small{font-size:5pt}
 }

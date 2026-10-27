@@ -4,9 +4,11 @@ YUME ESTACAO ONLINE - WINDOWS
 2. Instale a impressora termica no Windows e teste uma pagina pelo proprio sistema.
 3. Clique duas vezes em "Yume Estação.exe". O aplicativo abre diretamente, sem CMD e sem pedir o endereco do site.
 4. Entre com a senha do painel administrativo online.
-5. Na primeira abertura, escolha a impressora fisica, selecione papel de 80, 58 ou 50 mm e clique em "Conectar e salvar". Nas proximas aberturas, bastara informar a senha.
+5. Na primeira abertura, escolha a impressora fisica, selecione papel de 80 ou 58 mm e clique em "Conectar e salvar". Nas proximas aberturas, bastara informar a senha.
 6. Deixe esta janela aberta durante o atendimento. Ela busca novos pedidos a cada 5 segundos.
 
 Pedidos liberados ficam pendentes no banco online ate esta estacao se conectar e enviar a comanda. Pedidos com pagamento online so entram na fila depois da confirmacao. O painel e a estacao mostram pedidos, pagamento, itens, situacao da cozinha e historico de impressao. Na estacao, "Testar impressao" e "Reimprimir pedido" usam a mesma fila do painel. A equipe marca manualmente saida para entrega ou retirada; entregas concluem automaticamente apos 3 minutos.
+
+Alternativa sem aplicativo: abra /estacao-web no computador da cozinha, entre com a senha do painel e clique em "Conectar e acompanhar fila". O navegador abre o dialogo de impressao, e a equipe confirma que o papel saiu. Mantenha essa aba aberta. Site e aplicativo usam a mesma fila; cada trabalho e recebido por apenas uma estacao.
 
 O status "Enviado" confirma que o Windows recebeu a comanda, nao que ela saiu fisicamente da impressora. Se houver falha ou interrupcao, confira o equipamento e o historico antes de reimprimir. Comanda termica nao e nota fiscal. NFC-e exige integracao fiscal propria.

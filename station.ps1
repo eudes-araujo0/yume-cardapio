@@ -87,9 +87,8 @@ Label 'Papel' 560 179 120 | Out-Null
 $paper = Combo 560 205 100
 [void]$paper.Items.Add('80 mm')
 [void]$paper.Items.Add('58 mm')
-[void]$paper.Items.Add('50 mm')
 $paper.SelectedIndex = 0
-if ($script:savedStation -and $script:savedStation.width -in @(50,58,80)) {
+if ($script:savedStation -and $script:savedStation.width -in @(58,80)) {
   $paper.SelectedItem = "$($script:savedStation.width) mm"
 }
 $connect = Button 'Conectar e salvar' 676 202 186

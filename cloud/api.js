@@ -323,7 +323,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,201,{jobId:rows[0].id});
   }
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
-    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND claimed_at<$1",[new Date(Date.now()-3*60_000).toISOString()]);
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer='Estação web' AND claimed_at<$2) OR (printer<>'Estação web' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows]=await Promise.all([
       latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
       query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory()
@@ -393,7 +393,7 @@ async function adminRoutes(req,res,path,url){
   }
   if(req.method==='POST'&&path==='/api/admin/prints/test'){
     const input=await body(req),width=clean(input.width),sampleAt=clean(input.sampleAt),stamp=Date.parse(sampleAt);
-    if(!['50','58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
+    if(!['58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
     const jobs=await query("INSERT INTO print_jobs(order_id,kind,status,receipt_width,sample_at,created_at) VALUES(NULL,'teste','awaiting_printer',$1,$2,$3) RETURNING id",[width,new Date(stamp).toISOString(),now()]);
     return send(res,201,{jobId:jobs[0].id,status:'awaiting_printer'});
   }
@@ -416,7 +416,7 @@ async function adminRoutes(req,res,path,url){
       if((key.endsWith('Start')||key.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))return fail(res,400,'Horário inválido.');
       if(key==='periodOverride'&&!['auto','breakfast','dinner','closed'].includes(value))return fail(res,400,'Período inválido.');
       if(key==='printMode'&&!['simulation','windows'].includes(value))return fail(res,400,'Modo de impressão inválido.');
-      if(key==='receiptWidth'&&!['50','58','80'].includes(value))return fail(res,400,'Largura inválida.');
+      if(key==='receiptWidth'&&!['58','80'].includes(value))return fail(res,400,'Largura inválida.');
       if(key==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(value.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
       if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
       proposed[key]=key==='infinitePayHandle'?value.replace(/^\$/,''):value;entries.push([key,proposed[key]]);
@@ -451,8 +451,8 @@ async function adminRoutes(req,res,path,url){
   const claim=path==='/api/admin/prints/claim';
   if(req.method==='POST'&&claim){
     const input=await body(req),printerName=clean(input.printerName).slice(0,140),width=clean(input.width||'80');
-    if(!printerName||/^(fax|microsoft print to pdf|microsoft xps document writer|onenote)/i.test(printerName)||!['50','58','80'].includes(width))return fail(res,400,'Selecione uma impressora térmica física e a largura do papel.');
-    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND claimed_at<$1",[new Date(Date.now()-3*60_000).toISOString()]);
+    if(!printerName||/^(fax|microsoft print to pdf|microsoft xps document writer|onenote)/i.test(printerName)||!['58','80'].includes(width))return fail(res,400,'Selecione 58 ou 80 mm para a impressão térmica.');
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer='Estação web' AND claimed_at<$2) OR (printer<>'Estação web' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const jobs=await query(`WITH candidate AS (
       SELECT id FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE print_jobs SET status='printing',attempts=attempts+1,printer=$1,claimed_at=$2,error=''

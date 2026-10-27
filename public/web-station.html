@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#233c2e">
+  <title>Yume · Estação de impressão pelo site</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/web-station.css">
+  <script src="/web-station.js" defer></script>
+</head>
+<body class="web-station-body">
+  <header class="web-station-header"><a href="/admin" aria-label="Voltar ao painel"><img src="/assets/logo-horizontal.png" alt="Yume"></a><span>ESTAÇÃO DE IMPRESSÃO</span><a href="/admin">Voltar ao painel ↗</a></header>
+  <main class="web-station-main">
+    <section id="station-login" class="station-login hidden"><div class="station-eyebrow">ACESSO DA EQUIPE</div><h1>Conecte a cozinha.</h1><p>Entre com a mesma senha do painel administrativo para receber as comandas deste site.</p><form id="station-login-form"><label>Senha do painel<input id="station-password" type="password" autocomplete="current-password" required></label><button class="station-primary" type="submit">Entrar na estação →</button></form></section>
+    <div id="station-app" class="hidden">
+      <div class="station-heading"><div><div class="station-eyebrow">IMPRESSÃO TÉRMICA · YUME</div><h1>Sua cozinha<br><em>no navegador.</em></h1><p>A mesma fila do painel e do aplicativo Windows, com uma comanda por trabalho.</p></div><div id="station-connection" class="station-state">● Desconectada</div></div>
+      <div class="station-columns">
+        <section class="station-card station-setup"><span class="station-step">01 / CONEXÃO</span><h2>Configurar estação</h2><label>Bobina instalada<select id="station-width"><option value="80">80 mm · padrão</option><option value="58">58 mm · compacta</option></select></label><p>Escolha a impressora física no diálogo que o navegador abrirá. Deixe esta aba aberta no computador da cozinha.</p><div class="station-actions"><button id="station-connect" class="station-primary" type="button">Conectar e acompanhar fila →</button><button id="station-disconnect" class="station-secondary hidden" type="button">Pausar estação</button></div><div id="station-local-note" class="station-info hidden">Neste computador, conectar ativa o modo “pelo site” no painel local. Para voltar à impressão direta do Windows, altere o modo em Impressão.</div><div class="station-info">O navegador pode pedir confirmação para cada impressão. A comanda só será marcada como enviada depois que você confirmar que o papel saiu.</div></section>
+        <section class="station-card station-queue"><span class="station-step">02 / FILA COMPARTILHADA</span><h2>Trabalhos de impressão</h2><div class="station-counts"><div><strong id="station-waiting">—</strong><span>Aguardando</span></div><div><strong id="station-errors">—</strong><span>Revisar</span></div><div><strong id="station-printed">—</strong><span>Enviados</span></div></div><p id="station-queue-message">Carregando a fila…</p><button id="station-refresh" class="station-secondary" type="button">Atualizar fila ↻</button><button id="station-test" class="station-link" type="button">Criar comanda de teste</button></section>
+      </div>
+      <section id="station-current" class="station-card station-current hidden"><div class="station-current-head"><div><span class="station-step">03 / COMANDA ATUAL</span><h2 id="station-job-title">Comanda</h2><p id="station-job-hint">Confira a prévia e imprima na bobina correta.</p></div><span class="station-awaiting">Aguardando conferência do papel</span></div><div class="station-receipt-wrap"><div id="station-receipt" class="thermal-sheet thermal-80" aria-label="Comanda pronta para impressão"></div></div><div class="station-confirm"><button id="station-print" class="station-secondary" type="button">Abrir impressão novamente</button><button id="station-success" class="station-primary" type="button">O papel saiu corretamente ✓</button><button id="station-failed" class="station-danger" type="button">Não saiu · devolver à fila</button></div></section>
+    </div>
+  </main>
+  <div id="station-toast" role="status" aria-live="polite"></div>
+</body>
+</html>

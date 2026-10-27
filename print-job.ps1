@@ -1,7 +1,7 @@
 ﻿param(
   [Parameter(Mandatory=$true)][string]$Path,
   [Parameter(Mandatory=$true)][string]$PrinterName,
-  [ValidateSet(50,58,80)][int]$WidthMm = 80
+  [ValidateSet(58,80)][int]$WidthMm = 80
 )
 $ErrorActionPreference = 'Stop'
 
@@ -32,7 +32,7 @@ try {
   $paperHeight = [int][Math]::Min(32000, [Math]::Max(600, [Math]::Ceiling(($lines.Count * 5.5 + 25) * 100 / 25.4)))
   $document.DefaultPageSettings.PaperSize = [System.Drawing.Printing.PaperSize]::new("Yume ${WidthMm}mm", $paperWidth, $paperHeight)
 
-  $monoSize = if ($WidthMm -eq 80) { 8.5 } elseif ($WidthMm -eq 58) { 7.5 } else { 7.0 }
+  $monoSize = if ($WidthMm -eq 80) { 8.5 } else { 7.5 }
   $amountSize = if ($WidthMm -eq 80) { 8.0 } else { $monoSize }
   $fonts = @{
     body = [System.Drawing.Font]::new('Consolas', [single]$monoSize)

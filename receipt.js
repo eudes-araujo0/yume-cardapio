@@ -1,4 +1,4 @@
-const widths = { 50: 26, 58: 30, 80: 42 };
+const widths = { 58: 30, 80: 42 };
 const money = cents => `${Number(cents || 0) < 0 ? '-' : ''}R$ ${(Math.abs(Number(cents || 0)) / 100).toFixed(2).replace('.', ',')}`;
 const normalized = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 

@@ -38,6 +38,7 @@ const printColumns=new Set(db.prepare('PRAGMA table_info(print_jobs)').all().map
 if(!printColumns.has('receipt_width'))db.exec("ALTER TABLE print_jobs ADD COLUMN receipt_width TEXT DEFAULT ''");
 if(!printColumns.has('sample_at'))db.exec("ALTER TABLE print_jobs ADD COLUMN sample_at TEXT DEFAULT ''");
 if(!printColumns.has('table_session_id'))db.exec('ALTER TABLE print_jobs ADD COLUMN table_session_id INTEGER');
+if(!printColumns.has('claimed_at'))db.exec("ALTER TABLE print_jobs ADD COLUMN claimed_at TEXT DEFAULT ''");
 // Um processo interrompido não confirma se o Windows recebeu a comanda.
 // Exibir a ocorrência para revisão evita uma segunda via automática após uma queda.
 db.prepare("UPDATE print_jobs SET status='error',error='Impressão interrompida. Confira a impressora antes de tentar novamente.' WHERE status='printing'").run();
@@ -190,6 +191,7 @@ async function processPrintQueue(){
   printing=true;
   try {
     const s=allSettings();
+    if(s.printMode==='browser')return;
     const jobs=db.prepare("SELECT * FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id ASC LIMIT 10").all();
     for(const job of jobs){
       const isTest=job.kind==='teste',isTableBill=['conta_mesa','reimpressao_conta'].includes(job.kind);
@@ -323,7 +325,7 @@ async function handle(req,res){
     if(req.method==='GET'&&p==='/api/admin/receipt/sample'){const order=sampleOrder(),r=buildReceipt(order,url.searchParams.get('width')||allSettings().receiptWidth,'Exemplo de impressão');return json(res,200,{...r,sampleAt:order.created_at});}
     if(req.method==='POST'&&p==='/api/admin/prints/test'){
       const b=await body(req),width=clean(b.width),sampleAt=clean(b.sampleAt),stamp=Date.parse(sampleAt);
-      if(!['50','58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
+      if(!['58','80'].includes(width)||!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>86_400_000)return fail(res,400,'Atualize a prévia da comanda e escolha uma largura válida.');
       const result=db.prepare("INSERT INTO print_jobs(order_id,kind,status,receipt_width,sample_at,created_at) VALUES(0,'teste','pending',?,?,?)").run(width,new Date(stamp).toISOString(),now());
       queueMicrotask(processPrintQueue);
       return json(res,201,{jobId:Number(result.lastInsertRowid),status:'pending'});
@@ -339,8 +341,8 @@ async function handle(req,res){
       for(const k of allow){if(!(k in b))continue;const v=clean(b[k]);
         if((k.endsWith('Start')||k.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))return fail(res,400,'Horário inválido.');
         if(k==='periodOverride'&&!['auto','breakfast','dinner','closed'].includes(v))return fail(res,400,'Período inválido.');
-        if(k==='printMode'&&!['simulation','windows'].includes(v))return fail(res,400,'Modo de impressão inválido.');
-        if(k==='receiptWidth'&&!['50','58','80'].includes(v))return fail(res,400,'Largura inválida.');
+        if(k==='printMode'&&!['simulation','windows','browser'].includes(v))return fail(res,400,'Modo de impressão inválido.');
+        if(k==='receiptWidth'&&!['58','80'].includes(v))return fail(res,400,'Largura inválida.');
         if(k==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(v.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
         if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
         proposed[k]=k==='infinitePayHandle'?v.replace(/^\$/,''):v;
@@ -351,6 +353,26 @@ async function handle(req,res){
     }
     if(req.method==='PUT'&&p==='/api/admin/products'){const b=await body(req);const id=Number(b.id),price=Number(b.price);if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');const extras=Array.isArray(b.extras)?b.extras.filter(x=>x&&clean(x.id)&&clean(x.name)&&Number.isInteger(Number(x.price))).map(x=>({id:clean(x.id),name:clean(x.name),price:Number(x.price)})):[];const images=Array.isArray(b.images)?b.images.map(x=>clean(x).slice(0,200)).filter(x=>x.startsWith('/assets/')).slice(0,5):[];const image=clean(b.image).slice(0,200);const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),b.quoteOnly?1:0];if(id){db.prepare('UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=?').run(...values,id);return json(res,200,{id});}const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});}
     if(req.method==='PUT'&&p==='/api/admin/coupons'){const b=await body(req),code=clean(b.code).toUpperCase(),percent=Number(b.percent);if(!/^[A-Z0-9]{3,16}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>50)return fail(res,400,'Cupom inválido.');db.prepare('INSERT INTO coupons(code,percent,active) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET percent=excluded.percent,active=excluded.active').run(code,percent,b.active?1:0);return json(res,200,{ok:true});}
+    if(req.method==='POST'&&p==='/api/admin/prints/claim'){
+      const input=await body(req),width=clean(input.width);
+      if(allSettings().printMode!=='browser')return fail(res,409,'Ative o modo de impressão pelo site no painel.');
+      if(!['58','80'].includes(width))return fail(res,400,'Escolha papel de 58 ou 80 mm.');
+      const job=db.prepare("UPDATE print_jobs SET status='printing',attempts=attempts+1,printer='Estação web',claimed_at=?,error='' WHERE id=(SELECT id FROM print_jobs WHERE status IN ('pending','awaiting_printer') ORDER BY id LIMIT 1) RETURNING *").get(now());
+      if(!job)return json(res,200,{job:null});
+      const isTest=job.kind==='teste',isBill=['conta_mesa','reimpressao_conta'].includes(job.kind);
+      const source=isTest?sampleOrder(job.sample_at):isBill?db.prepare('SELECT * FROM table_sessions WHERE id=?').get(job.table_session_id):orderOut(db.prepare('SELECT * FROM orders WHERE id=?').get(job.order_id),true);
+      if(!source){db.prepare("UPDATE print_jobs SET status='error',error='Pedido ou conta não encontrado.' WHERE id=?").run(job.id);return fail(res,404,'Pedido ou conta não encontrado.');}
+      const receipt=isBill?tableBill(source,width):buildReceipt(source,isTest?job.receipt_width:width,isTest?'Exemplo de impressão':job.kind==='reimpressao'?'Reimpressão':'Primeira via');
+      return json(res,200,{job,receipt});
+    }
+    const complete=p.match(/^\/api\/admin\/prints\/(\d+)\/complete$/);
+    if(req.method==='POST'&&complete){
+      const input=await body(req),status=input.success===true?'printed':input.printerUnavailable===true?'awaiting_printer':'error';
+      const job=db.prepare("UPDATE print_jobs SET status=?,error=?,printed_at=? WHERE id=? AND status='printing' AND printer='Estação web' RETURNING order_id,kind").get(status,status==='printed'?'':clean(input.error).slice(0,500),status==='printed'?now():'',Number(complete[1]));
+      if(!job)return fail(res,409,'Esta comanda não está em impressão. Confira a fila.');
+      if(job.order_id&&job.kind!=='teste')event(job.order_id,status==='printed'?'printed':status==='error'?'print_error':'printer_unavailable',status==='printed'?'Estação web':clean(input.error).slice(0,200));
+      return json(res,200,{ok:true,status});
+    }
     const retry=p.match(/^\/api\/admin\/prints\/(\d+)\/retry$/);if(req.method==='POST'&&retry){const j=db.prepare('SELECT * FROM print_jobs WHERE id=?').get(Number(retry[1]));if(!j)return fail(res,404,'Impressão não encontrada.');db.prepare("UPDATE print_jobs SET status='pending',attempts=0,error='' WHERE id=?").run(j.id);queueMicrotask(processPrintQueue);return json(res,200,{ok:true});}
     return fail(res,404,'Rota não encontrada.');
   }
@@ -359,9 +381,9 @@ async function handle(req,res){
     try { const stat=fs.statSync(appZip);res.writeHead(200,{'Content-Type':'application/zip','Content-Length':stat.size,'Content-Disposition':'attachment; filename="Yume-Estacao-Windows.zip"','Cache-Control':'no-store'});return fs.createReadStream(appZip).pipe(res); }
     catch { return fail(res,404,'Aplicativo ainda não empacotado.'); }
   }
-  if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/cardapio'||p==='/cardapio/'||p==='/cardapio-02'||p==='/cardapio-02/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?'admin.html':p==='/'?'index.html':p.startsWith('/cardapio-02')?'menu-02.html':'menu.html');
+  if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/estacao-web'||p==='/estacao-web/'||p==='/cardapio'||p==='/cardapio/'||p==='/cardapio-02'||p==='/cardapio-02/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?'admin.html':p.startsWith('/estacao-web')?'web-station.html':p==='/'?'index.html':p.startsWith('/cardapio-02')?'menu-02.html':'menu.html');
   if(req.method==='GET'&&p.startsWith('/assets/'))return serveFile(res,p.slice(1));
-  if(req.method==='GET'&&['/style.css','/menu-02.css','/app.js','/admin.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
+  if(req.method==='GET'&&['/style.css','/menu-02.css','/web-station.css','/app.js','/admin.js','/web-station.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
   return fail(res,404,'Página não encontrada.');
 }
 const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});

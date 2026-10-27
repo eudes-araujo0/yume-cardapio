@@ -3,7 +3,7 @@ YUME ESTACAO - APLICATIVO WINDOWS PORTATIL
 1. Extraia todo o ZIP em uma pasta com permissao de escrita.
 2. Clique duas vezes em "Iniciar Yume.cmd". A janela da Estacao Windows abrira.
 3. A senha inicial da demonstracao e: yume2026
-4. Na Estacao, digite a senha, clique em "Entrar", escolha a impressora instalada e o papel de 80, 58 ou 50 mm. Clique em "Conectar e salvar". A lista mostra pedidos e a comanda real do pedido selecionado. Abaixo dela aparecem o pagamento e o estado da cozinha; o botao permite avancar o preparo, marcar pronto, saiu para entrega e entregue. O painel web tem a previa visual completa em "Impressao".
+4. Na Estacao, digite a senha, clique em "Entrar", escolha a impressora instalada e o papel de 80 ou 58 mm. Clique em "Conectar e salvar". A lista mostra pedidos e a comanda real do pedido selecionado. Abaixo dela aparecem o pagamento e o estado da cozinha; o botao permite avancar o preparo, marcar pronto, saiu para entrega e entregue. O painel web tem a previa visual completa em "Impressao".
 5. Para encerrar a instancia iniciada pelo aplicativo, clique em "Encerrar Yume.cmd".
 
 Para conectar esta mesma estacao a um site publicado com Vercel e Neon, use "Conectar Yume Online.cmd". Informe o endereco HTTPS do site e a senha configurada nesse site. Nesse modo, os pedidos e a fila ficam no banco online; o computador precisa manter a estacao aberta para enviar as comandas a impressora. Leia tambem "LEIA-ME-ONLINE.txt".
