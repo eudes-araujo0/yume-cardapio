@@ -138,6 +138,7 @@
 .table-card-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:3px}
 .table-card-actions a,.table-card-actions button{border:1px solid #d9dfd8;background:#fff;color:#314736;padding:7px 9px;font:600 10px var(--font);text-decoration:none;cursor:pointer}
 .table-card-actions .table-action-primary{border-color:#b85e41;background:#b85e41;color:#fff}
+.table-local-marker{display:block;margin-top:7px;color:#b14634;font-size:10px;font-weight:800;letter-spacing:.12em}
 .table-history{margin-top:24px}
 .table-context{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,350px);gap:32px;max-width:1390px;margin:32px auto -42px;padding:24px 30px;background:#f0f4ed;border-left:4px solid #3a6747;color:#233629}
 .table-context.hidden{display:none}

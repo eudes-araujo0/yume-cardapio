@@ -154,8 +154,13 @@ assert.equal(qr.status,200);
 assert.ok(qr.result.includes('<svg'));
 assert.equal((await request('GET','/api/tables/1?codigo=invalido')).status,404);
 assert.equal((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.total,0);
+const oldTableCode='a'.repeat(48);
+assert.equal((await request('POST','/api/admin/tables/aliases',{codes:[{number:1,token:oldTableCode}]})).status,401);
+assert.equal((await request('POST','/api/admin/tables/aliases',{codes:[{number:1,token:oldTableCode}]},cookie)).status,200);
+assert.equal((await request('GET',`/api/tables/1?codigo=${oldTableCode}`)).status,200);
+assert.equal((await request('GET',`/api/tables/2?codigo=${oldTableCode}`)).status,404);
 
-const tableOrder={customer:'Ana na mesa',fulfillment:'table',tableNumber:1,tableCode,items:[{productId:breakfast.id,qty:1,extras:[],note:'Sem cebola'}]};
+const tableOrder={customer:'Ana na mesa',fulfillment:'table',tableNumber:1,tableCode:oldTableCode,items:[{productId:breakfast.id,qty:1,extras:[],note:'Sem cebola'}]};
 response=await request('POST','/api/orders',tableOrder);
 assert.equal(response.status,201,JSON.stringify(response.result));
 const firstTableOrder=response.result;

@@ -51,6 +51,11 @@ const tableLink=(req,number,token)=>{
   const origin=(process.env.PUBLIC_SITE_URL||'https://yume-cardapio.vercel.app').replace(/\/$/,'');
   return `${origin}/cardapio?mesa=${number}&codigo=${encodeURIComponent(token)}`;
 };
+async function validTableCode(number,token){
+  const rows=await query(`SELECT 1 FROM table_codes WHERE table_number=$1 AND token=$2
+    UNION ALL SELECT 1 FROM table_code_aliases WHERE table_number=$1 AND token=$2 LIMIT 1`,[number,token]);
+  return rows.length>0;
+}
 async function sessionOrders(id){
   return (await query('SELECT * FROM orders WHERE table_session_id=$1 ORDER BY id',[id])).map(orderOutForTable);
 }
@@ -109,8 +114,7 @@ async function publicRoutes(req,res,path,url){
   if(req.method==='GET'&&tablePath){
     const number=Number(tablePath[1]),token=clean(url.searchParams.get('codigo'));
     if(number<1||number>10||!token)return fail(res,404,'QR Code da mesa não encontrado.');
-    const code=(await query('SELECT token FROM table_codes WHERE table_number=$1',[number]))[0];
-    if(!code||code.token!==token)return fail(res,404,'QR Code da mesa não encontrado.');
+    if(!await validTableCode(number,token))return fail(res,404,'QR Code da mesa não encontrado.');
     const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing') ORDER BY id DESC LIMIT 1",[number]))[0]||null;
     const orders=session?await sessionOrders(session.id):[];
     return send(res,200,{number,session:session?{id:session.id,status:session.status,responsible:session.responsible,openedAt:session.opened_at}:null,orders:orders.filter(order=>order.status!=='cancelled').map(order=>({code:order.code,customer:order.customer,status:order.status,items:order.items,total:order.total})),total:orders.filter(order=>order.status!=='cancelled').reduce((sum,order)=>sum+Number(order.total),0)});
@@ -135,8 +139,7 @@ async function publicRoutes(req,res,path,url){
     if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');
     if(tableMode){
       if(!Number.isInteger(tableNumber)||tableNumber<1||tableNumber>10||!tableCode)return fail(res,400,'Mesa inválida. Leia o QR Code novamente.');
-      const code=(await query('SELECT token FROM table_codes WHERE table_number=$1',[tableNumber]))[0];
-      if(!code||code.token!==tableCode)return fail(res,403,'QR Code da mesa inválido.');
+      if(!await validTableCode(tableNumber,tableCode))return fail(res,403,'QR Code da mesa inválido.');
     }
     if(payment==='InfinitePay'&&!infinitePayReady(current.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
@@ -264,6 +267,19 @@ async function adminRoutes(req,res,path,url){
   if(!path.startsWith('/api/admin/'))return null;
   if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
   if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
+  if(req.method==='POST'&&path==='/api/admin/tables/aliases'){
+    const input=await body(req),codes=input.codes;
+    if(!Array.isArray(codes)||codes.length<1||codes.length>10||new Set(codes.map(code=>Number(code.number))).size!==codes.length||codes.some(code=>!Number.isInteger(Number(code.number))||Number(code.number)<1||Number(code.number)>10||!(/^[a-f0-9]{48}$/).test(code.token||'')))return fail(res,400,'Códigos de mesa inválidos.');
+    let imported=0;
+    for(const code of codes){
+      const number=Number(code.number);
+      const owner=(await query('SELECT table_number FROM table_codes WHERE token=$1 UNION ALL SELECT table_number FROM table_code_aliases WHERE token=$1 LIMIT 1',[code.token]))[0];
+      if(owner&&owner.table_number!==number)return fail(res,409,'Um QR Code já pertence a outra mesa.');
+      const rows=await query('INSERT INTO table_code_aliases(table_number,token,created_at) VALUES($1,$2,$3) ON CONFLICT(token) DO NOTHING RETURNING table_number',[number,code.token,now()]);
+      imported+=rows.length;
+    }
+    return send(res,200,{ok:true,imported});
+  }
   const tableQr=path.match(/^\/api\/admin\/tables\/(\d+)\/qr\.svg$/);
   if(req.method==='GET'&&tableQr){
     const number=Number(tableQr[1]);
