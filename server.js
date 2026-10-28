@@ -416,7 +416,7 @@ async function handle(req,res){
   if(req.method==='GET'&&p==='/admin.html'){res.writeHead(302,{Location:'/admin','Cache-Control':'no-store'});return res.end();}
   if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/estacao-web'||p==='/estacao-web/'||p==='/cardapio'||p==='/cardapio/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?(signedIn(req)?'admin.html':'admin-login.html'):p.startsWith('/estacao-web')?'web-station.html':p==='/'?'index.html':'menu.html');
   if(req.method==='GET'&&p.startsWith('/assets/'))return serveFile(res,p.slice(1));
-  if(req.method==='GET'&&['/style.css','/web-station.css','/app.js','/admin.js','/admin-login.js','/web-station.js','/usb-receipt.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
+  if(req.method==='GET'&&['/style.css','/web-station.css','/app.js','/admin.js','/admin-login.js','/web-station.js','/usb-receipt.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg','/favicon.ico','/apple-touch-icon.png'].includes(p))return serveFile(res,p.slice(1));
   return fail(res,404,'Página não encontrada.');
 }
 const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});

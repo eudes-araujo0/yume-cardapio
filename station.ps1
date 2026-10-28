@@ -28,9 +28,14 @@ $script:stationId = if (Test-Path -LiteralPath $stationIdPath) { (Get-Content -L
 if ($script:stationId -notmatch '^[a-f0-9-]{32,36}$') { $script:stationId = [guid]::NewGuid().ToString() }
 if (-not (Test-Path -LiteralPath $stationIdPath)) { Set-Content -LiteralPath $stationIdPath -Value $script:stationId -Encoding ASCII }
 $script:lastPrinterList = ''
+$iconPath = Join-Path $appRoot 'yume.ico'
+if (-not (Test-Path -LiteralPath $iconPath)) { $iconPath = Join-Path $appRoot 'public\favicon.ico' }
+$script:ownsAppIcon = Test-Path -LiteralPath $iconPath
+$script:appIcon = if ($script:ownsAppIcon) { [System.Drawing.Icon]::new($iconPath) } else { [System.Drawing.SystemIcons]::Application }
 $font = [System.Drawing.Font]::new('Segoe UI', [single]10)
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Yume Estação · Pedidos e Impressão'
+$form.Icon = $script:appIcon
 $form.Size = [System.Drawing.Size]::new(900, 790)
 $form.MinimumSize = [System.Drawing.Size]::new(900, 790)
 $form.StartPosition = 'CenterScreen'
@@ -374,7 +379,7 @@ $countdownTimer.Add_Tick({
 $countdownTimer.Start()
 Find-Printers
 $tray = [System.Windows.Forms.NotifyIcon]::new()
-$tray.Icon = [System.Drawing.SystemIcons]::Application
+$tray.Icon = $script:appIcon
 $tray.Text = 'Yume Estação - aguardando acesso'
 $tray.Visible = $true
 $trayMenu = [System.Windows.Forms.ContextMenuStrip]::new()
@@ -392,3 +397,4 @@ $tray.Visible = $false
 $tray.Dispose()
 if ($profile.Image) { $profile.Image.Dispose() }
 $form.Dispose()
+if ($script:ownsAppIcon) { $script:appIcon.Dispose() }
