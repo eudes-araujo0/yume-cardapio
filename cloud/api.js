@@ -6,6 +6,7 @@ import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
+import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
 const adminLoginPage=readFileSync(new URL('../public/admin-login.html',import.meta.url),'utf8');
@@ -32,7 +33,15 @@ async function body(req){
   let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>1_000_000)throw new Error('Solicitação muito grande.');}
   return raw?JSON.parse(raw):{};
 }
-const productOut=p=>({...p,popular:!!p.popular,active:!!p.active,quoteOnly:!!p.quote_only,extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]')});
+const productOut=p=>({...p,popular:!!p.popular,active:!!p.active,quoteOnly:!!p.quote_only,extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]'),comboItems:comboItemsOf(p)});
+function catalogOut(rows,period=null){
+  const lookup=new Map(rows.map(row=>[row.id,row]));
+  return rows.flatMap(row=>{
+    const isCombo=comboItemsOf(row).length>0,details=isCombo?comboDetails(row,lookup,period==='browse'?row.period:period):null;
+    if(period&&isCombo&&(!details||details.originalPrice<=row.price))return [];
+    return [{...productOut(row),isCombo,originalPrice:details?.originalPrice||0,comboComponents:details?.components||[]}];
+  });
+}
 const orderOut=(o,priv=false)=>{
   if(!o)return null;
   const result={...o,items:typeof o.items==='string'?JSON.parse(o.items):o.items,code:'#'+String(o.id).padStart(4,'0')};
@@ -138,7 +147,7 @@ async function publicRoutes(req,res,path,url){
       await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
       await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
     return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured:infinitePayReady(current.infinitePayHandle),
-      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto'},products:products.map(productOut)});
+      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto'},products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
   }
   if(req.method==='POST'&&path==='/api/coupon'){
     const input=await body(req),rows=await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[clean(input.code).toUpperCase()]);
@@ -160,15 +169,22 @@ async function publicRoutes(req,res,path,url){
     const ids=[...new Set(input.items.map(item=>Number(item.productId)))];
     const available=await query("SELECT * FROM products WHERE active=1 AND quote_only=0 AND period IN ($1,'both') AND id=ANY($2::int[])",[period,ids]);
     const byId=new Map(available.map(item=>[item.id,item]));
+    const componentIds=[...new Set(available.flatMap(item=>comboItemsOf(item).map(part=>Number(part.productId))))];
+    if(componentIds.length){
+      const components=await query("SELECT * FROM products WHERE active=1 AND quote_only=0 AND period IN ($1,'both') AND id=ANY($2::int[])",[period,componentIds]);
+      for(const component of components)byId.set(component.id,component);
+    }
     let subtotal=0;const items=[];
     for(const entry of input.items){
       const product=byId.get(Number(entry.productId)),qty=Number(entry.qty);
       if(!product||!Number.isInteger(qty)||qty<1||qty>30)return fail(res,409,'Um item do carrinho não está disponível agora.');
+      const combo=comboItemsOf(product).length?comboDetails(product,byId,period):null;
+      if(comboItemsOf(product).length&&(!combo||combo.originalPrice<=product.price))return fail(res,409,'Este combo mudou. Atualize o cardápio para continuar.');
       const allowed=JSON.parse(product.extras||'[]');
       const selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(extra=>extra.id===id)).filter(Boolean);
       const unit=product.price+selected.reduce((sum,extra)=>sum+extra.price,0),lineTotal=unit*qty;
       subtotal+=lineTotal;
-      items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,note:clean(entry.note).slice(0,120),image:product.image});
+      items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,components:combo?.components||[],note:clean(entry.note).slice(0,120),image:product.image});
     }
     const couponCode=tableMode?'':clean(input.coupon).toUpperCase();
     const coupons=couponCode?await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[couponCode]):[];
@@ -350,7 +366,7 @@ async function adminRoutes(req,res,path,url){
     const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
     const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
-    return send(res,200,{orders,products:products.map(productOut),settings:current,specialDates,
+    return send(res,200,{orders,products:catalogOut(products),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
       payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle)},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
@@ -457,6 +473,18 @@ async function adminRoutes(req,res,path,url){
     }
     return send(res,200,{settings:await settings()});
   }
+  if(req.method==='PUT'&&path==='/api/admin/combos'){
+    const input=await body(req),id=Number(input.id)||0;
+    const ingredients=await query("SELECT * FROM products WHERE combo_items='[]'");
+    let combo;try{combo=validateComboInput(input,ingredients);}catch(error){return fail(res,400,error.message);}
+    const values=[combo.name,combo.description,combo.price,'Combos promocionais',combo.period,combo.image,'Oferta da casa',input.popular?1:0,input.active?1:0,'[]',combo.images,0,JSON.stringify(combo.items)];
+    if(id){
+      const rows=await query("UPDATE products SET name=$1,description=$2,price=$3,category=$4,period=$5,image=$6,badge=$7,popular=$8,active=$9,extras=$10,images=$11,quote_only=$12,combo_items=$13 WHERE id=$14 AND combo_items<>'[]' RETURNING id",[...values,id]);
+      return rows.length?send(res,200,{id,originalPrice:combo.originalPrice}):fail(res,404,'Combo não encontrado.');
+    }
+    const rows=await query('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only,combo_items) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id',values);
+    return send(res,201,{id:rows[0].id,originalPrice:combo.originalPrice});
+  }
   if(req.method==='PUT'&&path==='/api/admin/products'){
     const input=await body(req),id=Number(input.id),price=Number(input.price);
     if(!clean(input.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(input.period))return fail(res,400,'Produto inválido.');
@@ -464,7 +492,7 @@ async function adminRoutes(req,res,path,url){
     let image,images;try{({image,images}=validateProductPhotos(input));}catch(error){return fail(res,400,error.message);}
     const values=[clean(input.name).slice(0,100),clean(input.description).slice(0,350),price,clean(input.category).slice(0,60),input.period,image,clean(input.badge).slice(0,50),input.popular?1:0,input.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),input.quoteOnly?1:0];
     if(id){
-      const updated=await query('UPDATE products SET name=$1,description=$2,price=$3,category=$4,period=$5,image=$6,badge=$7,popular=$8,active=$9,extras=$10,images=$11,quote_only=$12 WHERE id=$13 RETURNING id',[...values,id]);
+      const updated=await query("UPDATE products SET name=$1,description=$2,price=$3,category=$4,period=$5,image=$6,badge=$7,popular=$8,active=$9,extras=$10,images=$11,quote_only=$12 WHERE id=$13 AND combo_items='[]' RETURNING id",[...values,id]);
       return updated.length?send(res,200,{id}):fail(res,404,'Produto não encontrado.');
     }
     const created=await query('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id',values);

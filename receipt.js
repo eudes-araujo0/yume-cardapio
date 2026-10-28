@@ -60,6 +60,7 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   for (const item of order.items) {
     const label = `${item.qty}x ${normalized(item.name)}`;
     amount(label, item.lineTotal, 'item');
+    for (const part of item.components || []) wrap(`  INCLUI ${item.qty*part.qty}x ${part.name}`, columns, '  ').forEach(x => add(x, 'detail'));
     for (const extra of item.extras || []) wrap(`+ ${extra.name}`, columns, '  ').forEach(x => add(x, 'detail'));
     if (item.note) wrap(`OBS: ${item.note}`, columns, '  ').forEach(x => add(x, 'note'));
     add();
@@ -114,6 +115,7 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
     add(`PEDIDO #${String(order.id).padStart(4, '0')} · ${normalized(order.customer)}`, 'section');
     for (const item of order.items) {
       amount(`${item.qty}x ${normalized(item.name)}`, item.lineTotal, 'item');
+      for (const part of item.components || []) wrap(`  INCLUI ${item.qty*part.qty}x ${part.name}`, columns, '  ').forEach(line => add(line, 'detail'));
       for (const extra of item.extras || []) wrap(`+ ${extra.name}`, columns, '  ').forEach(part => add(part, 'detail'));
     }
     add();
