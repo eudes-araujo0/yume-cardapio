@@ -33,6 +33,27 @@ assert.equal(response.status,200);
 const cookie=response.head['set-cookie'].split(';')[0];
 assert.ok(cookie.startsWith('yume_admin='));
 
+const tinyPng='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Y8r8AAAAASUVORK5CYII=';
+assert.equal((await request('POST','/api/admin/images',{dataUrl:tinyPng})).status,401);
+assert.equal((await request('POST','/api/admin/images',{dataUrl:'data:text/html;base64,PGgxPg=='},cookie)).status,400);
+response=await request('POST','/api/admin/images',{dataUrl:tinyPng},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const uploadedImage=response.result.url;
+assert.match(uploadedImage,/^\/api\/images\/[a-f0-9]{32}$/);
+response=await request('GET',uploadedImage);
+assert.equal(response.status,200);
+assert.ok(Buffer.isBuffer(response.result));
+assert.equal(response.head['content-type'],'image/png');
+response=await request('PUT','/api/admin/products',{name:'Produto com foto',description:'Foto enviada pelo painel',price:1200,category:'Teste',period:'breakfast',image:uploadedImage,images:[uploadedImage],active:true,extras:[]},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const photoProductId=response.result.id;
+assert.equal((await request('PATCH',`/api/admin/products/${photoProductId}`,{active:false})).status,401);
+assert.equal((await request('PATCH',`/api/admin/products/${photoProductId}`,{active:false},cookie)).status,200);
+assert.equal((await query('SELECT active FROM products WHERE id=$1',[photoProductId]))[0].active,0);
+assert.equal((await request('PATCH',`/api/admin/products/${photoProductId}`,{active:true},cookie)).status,200);
+assert.equal((await request('DELETE',`/api/admin/products/${photoProductId}`,undefined,cookie)).status,200);
+assert.equal((await query('SELECT id FROM products WHERE id=$1',[photoProductId])).length,0);
+
 const sample=(await request('GET','/api/admin/receipt/sample?width=58',undefined,cookie)).result;
 assert.equal(sample.width,58);
 assert.equal((await request('POST','/api/admin/prints/test',{width:58,sampleAt:sample.sampleAt})).status,401);

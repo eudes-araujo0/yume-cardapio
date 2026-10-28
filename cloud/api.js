@@ -4,6 +4,7 @@ import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
+import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 
 const now=()=>new Date().toISOString();
 const clean=value=>String(value??'').trim();
@@ -110,6 +111,14 @@ function exportCsv(orders){
   return '\ufeff'+fields.join(';')+'\r\n'+orders.map(order=>fields.map(key=>'"'+String(order[key]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
 }
 async function publicRoutes(req,res,path,url){
+  const imagePath=path.match(/^\/api\/images\/([a-f0-9]{32})$/);
+  if(req.method==='GET'&&imagePath){
+    const image=(await query('SELECT mime,data FROM product_images WHERE id=$1',[imagePath[1]]))[0];
+    if(!image)return fail(res,404,'Imagem não encontrada.');
+    res.setHeader('Content-Type',image.mime);
+    res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+    return res.status(200).send(Buffer.from(image.data,'base64'));
+  }
   const tablePath=path.match(/^\/api\/tables\/(\d+)$/);
   if(req.method==='GET'&&tablePath){
     const number=Number(tablePath[1]),token=clean(url.searchParams.get('codigo'));
@@ -267,6 +276,12 @@ async function adminRoutes(req,res,path,url){
   if(!path.startsWith('/api/admin/'))return null;
   if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
   if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
+  if(req.method==='POST'&&path==='/api/admin/images'){
+    let photo;try{photo=parseProductImage((await body(req)).dataUrl);}catch(error){return fail(res,400,error.message);}
+    const id=randomBytes(16).toString('hex');
+    await query('INSERT INTO product_images(id,mime,data,created_at) VALUES($1,$2,$3,$4)',[id,photo.mime,photo.base64,now()]);
+    return send(res,201,{url:productImagePath(id)});
+  }
   if(req.method==='POST'&&path==='/api/admin/tables/aliases'){
     const input=await body(req),codes=input.codes;
     if(!Array.isArray(codes)||codes.length<1||codes.length>10||new Set(codes.map(code=>Number(code.number))).size!==codes.length||codes.some(code=>!Number.isInteger(Number(code.number))||Number(code.number)<1||Number(code.number)>10||!(/^[a-f0-9]{48}$/).test(code.token||'')))return fail(res,400,'Códigos de mesa inválidos.');
@@ -432,8 +447,7 @@ async function adminRoutes(req,res,path,url){
     const input=await body(req),id=Number(input.id),price=Number(input.price);
     if(!clean(input.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(input.period))return fail(res,400,'Produto inválido.');
     const extras=Array.isArray(input.extras)?input.extras.filter(extra=>extra&&clean(extra.id)&&clean(extra.name)&&Number.isInteger(Number(extra.price))).map(extra=>({id:clean(extra.id),name:clean(extra.name),price:Number(extra.price)})):[];
-    const images=Array.isArray(input.images)?input.images.map(value=>clean(value).slice(0,200)).filter(value=>value.startsWith('/assets/')).slice(0,5):[];
-    const image=clean(input.image).slice(0,200);
+    let image,images;try{({image,images}=validateProductPhotos(input));}catch(error){return fail(res,400,error.message);}
     const values=[clean(input.name).slice(0,100),clean(input.description).slice(0,350),price,clean(input.category).slice(0,60),input.period,image,clean(input.badge).slice(0,50),input.popular?1:0,input.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),input.quoteOnly?1:0];
     if(id){
       const updated=await query('UPDATE products SET name=$1,description=$2,price=$3,category=$4,period=$5,image=$6,badge=$7,popular=$8,active=$9,extras=$10,images=$11,quote_only=$12 WHERE id=$13 RETURNING id',[...values,id]);
@@ -441,6 +455,17 @@ async function adminRoutes(req,res,path,url){
     }
     const created=await query('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id',values);
     return send(res,201,{id:created[0].id});
+  }
+  const productPath=path.match(/^\/api\/admin\/products\/(\d+)$/);
+  if(req.method==='PATCH'&&productPath){
+    const input=await body(req);
+    if(typeof input.active!=='boolean')return fail(res,400,'Informe se o produto está ativo.');
+    const rows=await query('UPDATE products SET active=$1 WHERE id=$2 RETURNING id',[input.active?1:0,Number(productPath[1])]);
+    return rows.length?send(res,200,{id:rows[0].id,active:input.active}):fail(res,404,'Produto não encontrado.');
+  }
+  if(req.method==='DELETE'&&productPath){
+    const rows=await query('DELETE FROM products WHERE id=$1 RETURNING id',[Number(productPath[1])]);
+    return rows.length?send(res,200,{deleted:true,id:rows[0].id}):fail(res,404,'Produto não encontrado.');
   }
   if(req.method==='PUT'&&path==='/api/admin/coupons'){
     const input=await body(req),code=clean(input.code).toUpperCase(),percent=Number(input.percent);

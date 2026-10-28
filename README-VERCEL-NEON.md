@@ -15,6 +15,8 @@ Sem uma estação conectada, os pedidos liberados permanecem **Aguardando impres
 
 A InfiniteTag `eudes-junior12` é editável em **Painel > Pagamentos**. Para ativar o checkout online, habilite Checkout Integrado na conta InfinitePay e cadastre `INFINITEPAY_API_KEY` nas variáveis de produção da Vercel. A chave nunca é enviada ao navegador nem salva no painel. Até lá, o cliente só pode escolher dinheiro na entrega ou retirada. O webhook público fica em `/api/payments/infinitepay/webhook`; confirmação verificada inicia preparo e envia a comanda. Para dinheiro, o preparo e a impressão começam na criação do pedido, e o valor de troco informado aparece na comanda.
 
+As fotos enviadas em **Painel > Cardápio** são reduzidas no navegador (até 600 KB por imagem) e guardadas na tabela `product_images` da Neon. O produto armazena apenas URLs `/api/images/<id>`; cada produto aceita até cinco fotos. A mesma rota e tabela funcionam no SQLite do localhost. Desativar oculta o produto do cardápio sem apagar seu cadastro; excluir remove o cadastro, preservando os itens já registrados nos pedidos antigos.
+
 ## Horários
 
 O servidor usa `America/Sao_Paulo`: café regional, 06:30–09:30 de segunda a sábado e 07:00–10:00 em domingos e feriados; sushi e jantar, 18:00–23:00. Durante cada turno, o servidor entrega somente os produtos desse turno. Fora deles, entrega o catálogo completo para consulta e rejeita qualquer tentativa de checkout. O painel permite exceções de calendário e liberação manual.

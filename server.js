@@ -10,6 +10,7 @@ import { infinitePayReady, createInfinitePayLink, verifyInfinitePay } from './pa
 import { buildReceipt, buildTableBill, receiptText, sampleOrder } from './receipt.js';
 import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
+import { parseProductImage,productImagePath,validateProductPhotos } from './product-images.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -19,6 +20,7 @@ const appZip = path.join(root, 'downloads', 'Yume-Estacao-Windows.zip');
 fs.mkdirSync(receiptDir, { recursive: true });
 const db = new DatabaseSync(path.join(dataDir, 'yume.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS product_images (id TEXT PRIMARY KEY,mime TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, price INTEGER NOT NULL, category TEXT NOT NULL, period TEXT NOT NULL, image TEXT NOT NULL, badge TEXT DEFAULT '', popular INTEGER DEFAULT 0, active INTEGER DEFAULT 1, extras TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, customer TEXT NOT NULL, phone TEXT NOT NULL, fulfillment TEXT NOT NULL, address TEXT NOT NULL, reference TEXT NOT NULL, payment TEXT NOT NULL, notes TEXT NOT NULL, period TEXT NOT NULL, status TEXT NOT NULL, items TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, delivery_fee INTEGER NOT NULL, total INTEGER NOT NULL, coupon TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS print_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0, printer TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT NOT NULL, printed_at TEXT DEFAULT '', receipt_width TEXT DEFAULT '', sample_at TEXT DEFAULT '');
@@ -236,6 +238,8 @@ async function handle(req,res){
   finalizeDueDeliveries();
   const url=new URL(req.url,'http://localhost'); const p=url.pathname;
   const tablePath=p.match(/^\/api\/tables\/(\d+)$/);
+  const imagePath=p.match(/^\/api\/images\/([a-f0-9]{32})$/);
+  if(req.method==='GET'&&imagePath){const image=db.prepare('SELECT mime,data FROM product_images WHERE id=?').get(imagePath[1]);if(!image)return fail(res,404,'Imagem não encontrada.');const bytes=Buffer.from(image.data,'base64');res.writeHead(200,{'Content-Type':image.mime,'Content-Length':bytes.length,'Cache-Control':'public, max-age=31536000, immutable'});return res.end(bytes);}
   if(req.method==='GET'&&tablePath){
     const number=Number(tablePath[1]),token=clean(url.searchParams.get('codigo'));
     const code=number>=1&&number<=10?db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(number):null;
@@ -288,6 +292,7 @@ async function handle(req,res){
   if(p.startsWith('/api/admin/')){
     if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
     if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
+    if(req.method==='POST'&&p==='/api/admin/images'){let photo;try{photo=parseProductImage((await body(req)).dataUrl);}catch(error){return fail(res,400,error.message);}const id=randomBytes(16).toString('hex');db.prepare('INSERT INTO product_images(id,mime,data,created_at) VALUES(?,?,?,?)').run(id,photo.mime,photo.base64,now());return json(res,201,{url:productImagePath(id)});}
     const tableQr=p.match(/^\/api\/admin\/tables\/(\d+)\/qr\.svg$/);
     if(req.method==='GET'&&tableQr){const number=Number(tableQr[1]),code=db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(number);if(number<1||number>10||!code)return fail(res,404,'Mesa não encontrada.');const svg=await QRCode.toString(tableLink(req,number,code.token),{type:'svg',errorCorrectionLevel:'M',margin:2,width:440,color:{dark:'#193428',light:'#FFFFFF'}});return text(res,200,svg,'image/svg+xml; charset=utf-8');}
     const tableBillPath=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/bill$/);
@@ -351,7 +356,10 @@ async function handle(req,res){
       db.exec('BEGIN');try{for(const k of allow)if(k in b)putSetting.run(k,proposed[k]);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
       queueMicrotask(processPrintQueue);return json(res,200,{settings:allSettings()});
     }
-    if(req.method==='PUT'&&p==='/api/admin/products'){const b=await body(req);const id=Number(b.id),price=Number(b.price);if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');const extras=Array.isArray(b.extras)?b.extras.filter(x=>x&&clean(x.id)&&clean(x.name)&&Number.isInteger(Number(x.price))).map(x=>({id:clean(x.id),name:clean(x.name),price:Number(x.price)})):[];const images=Array.isArray(b.images)?b.images.map(x=>clean(x).slice(0,200)).filter(x=>x.startsWith('/assets/')).slice(0,5):[];const image=clean(b.image).slice(0,200);const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),b.quoteOnly?1:0];if(id){db.prepare('UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=?').run(...values,id);return json(res,200,{id});}const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});}
+    if(req.method==='PUT'&&p==='/api/admin/products'){const b=await body(req);const id=Number(b.id),price=Number(b.price);if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');const extras=Array.isArray(b.extras)?b.extras.filter(x=>x&&clean(x.id)&&clean(x.name)&&Number.isInteger(Number(x.price))).map(x=>({id:clean(x.id),name:clean(x.name),price:Number(x.price)})):[];let image,images;try{({image,images}=validateProductPhotos(b));}catch(error){return fail(res,400,error.message);}const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images),b.quoteOnly?1:0];if(id){const r=db.prepare('UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=?').run(...values,id);return r.changes?json(res,200,{id}):fail(res,404,'Produto não encontrado.');}const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});}
+    const productPath=p.match(/^\/api\/admin\/products\/(\d+)$/);
+    if(req.method==='PATCH'&&productPath){const b=await body(req);if(typeof b.active!=='boolean')return fail(res,400,'Informe se o produto está ativo.');const r=db.prepare('UPDATE products SET active=? WHERE id=?').run(b.active?1:0,Number(productPath[1]));return r.changes?json(res,200,{id:Number(productPath[1]),active:b.active}):fail(res,404,'Produto não encontrado.');}
+    if(req.method==='DELETE'&&productPath){const r=db.prepare('DELETE FROM products WHERE id=?').run(Number(productPath[1]));return r.changes?json(res,200,{deleted:true,id:Number(productPath[1])}):fail(res,404,'Produto não encontrado.');}
     if(req.method==='PUT'&&p==='/api/admin/coupons'){const b=await body(req),code=clean(b.code).toUpperCase(),percent=Number(b.percent);if(!/^[A-Z0-9]{3,16}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>50)return fail(res,400,'Cupom inválido.');db.prepare('INSERT INTO coupons(code,percent,active) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET percent=excluded.percent,active=excluded.active').run(code,percent,b.active?1:0);return json(res,200,{ok:true});}
     if(req.method==='POST'&&p==='/api/admin/prints/claim'){
       const input=await body(req),width=clean(input.width);
