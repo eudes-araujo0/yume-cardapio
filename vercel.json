@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "redirects": [
-    {"source": "/cardapio-02", "destination": "/cardapio", "permanent": true}
+    {"source": "/cardapio-02", "destination": "/cardapio", "permanent": true},
+    {"source": "/cardapio-02/", "destination": "/cardapio", "permanent": true}
   ],
   "rewrites": [
     {"source": "/", "destination": "/index.html"},
