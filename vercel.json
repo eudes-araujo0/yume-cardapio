@@ -2,13 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "redirects": [
+    {"source": "/admin.html", "destination": "/admin", "permanent": false},
     {"source": "/cardapio-02", "destination": "/cardapio", "permanent": true},
     {"source": "/cardapio-02/", "destination": "/cardapio", "permanent": true}
   ],
   "rewrites": [
     {"source": "/", "destination": "/index.html"},
     {"source": "/cardapio", "destination": "/menu.html"},
-    {"source": "/admin", "destination": "/admin.html"},
+    {"source": "/admin", "destination": "/api/index?route=admin-page"},
     {"source": "/estacao-web", "destination": "/web-station.html"},
     {"source": "/pagamento-demo", "destination": "/payment-demo.html"},
     {"source": "/pagamento/retorno", "destination": "/menu.html"},

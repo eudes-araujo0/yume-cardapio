@@ -1,10 +1,14 @@
 import { randomBytes,createHmac,timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import QRCode from 'qrcode';
 import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
+
+const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
+const adminLoginPage=readFileSync(new URL('../public/admin-login.html',import.meta.url),'utf8');
 
 const now=()=>new Date().toISOString();
 const clean=value=>String(value??'').trim();
@@ -515,6 +519,10 @@ export default async function handleCloudApi(req,res){
   const rewrite=url.searchParams.get('route');
   const path=rewrite?`/api/${rewrite.replace(/^\/+/, '')}`:url.pathname;
   try{
+    if(path==='/api/admin-page'&&req.method==='GET'){
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      return res.status(200).send(loggedIn(req)?adminPage:adminLoginPage);
+    }
     if(path==='/download-app'||path==='/api/download-app'){
       const destination=process.env.APP_DOWNLOAD_URL||'/downloads/Yume-Estacao-Online.zip';
       if(!destination.startsWith('/')&&!/^https:\/\//.test(destination))return fail(res,500,'APP_DOWNLOAD_URL deve ser HTTPS ou um caminho interno.');

@@ -1,16 +1,22 @@
 // Preços japoneses: CARDÁPIO YUME.pdf recebido do restaurante.
 // Quatro preços regionais sem valor na referência são provisórios e editáveis no painel.
-import { productPhoto } from './product-photos.js';
+import { productPhoto,productPhotos } from './product-photos.js';
 const A='/assets/';
 const make=(name,description,price,category,period,image,badge='',popular=false,images=null,extras=[])=>
-  ({name,description,price:Math.round(price*100),category,period,image:productPhoto(name)||A+image,badge,popular:popular?1:0,active:1,images:productPhoto(name)?[productPhoto(name)]:images?images.map(x=>A+x):[A+image],extras});
+  ({name,description,price:Math.round(price*100),category,period,image:productPhoto(name)||A+image,badge,popular:popular?1:0,active:1,images:productPhotos(name).length?productPhotos(name):productPhoto(name)?[productPhoto(name)]:images?images.map(x=>A+x):[A+image],extras});
 
 const breakfast=[
   make('Cuscuz recheado de calabresa','Cuscuz amarelinho no vapor, generosamente recheado com calabresa. Sabor regional para começar o dia.',15,'Cuscuz & regionais','breakfast','cuscuz-recheado-1.jpeg','Foto ilustrativa',true,['cuscuz-recheado-1.jpeg','cuscuz-recheado-2.jpeg']),
   make('Cuscuz recheado de frango','Cuscuz macio com recheio de frango temperado, servido quentinho.',16,'Cuscuz & regionais','breakfast','cuscuz-recheado-1.jpeg','Foto ilustrativa',false,['cuscuz-recheado-1.jpeg','cuscuz-recheado-2.jpeg']),
   make('Cuscuz recheado de carne de sol','Cuscuz regional com carne de sol desfiada e suculenta. A combinação clássica da manhã.',20,'Cuscuz & regionais','breakfast','cuscuz-recheado-1.jpeg','Foto da casa',true,['cuscuz-recheado-1.jpeg','cuscuz-recheado-2.jpeg']),
-  make('Macaxeira com carne de sol','Macaxeira macia acompanhada de carne de sol acebolada, queijo coalho dourado e vinagrete da casa.',38,'Pratos regionais','breakfast','macaxeira-carne-sol.jpeg','Valor provisório',true,['macaxeira-carne-sol.jpeg','macaxeira-carne-sol.jpeg']),
-  make('Tapioca rendada','Tapioca de bordas crocantes com queijo dourado por fora e recheio cremoso.',18,'Tapiocas','breakfast','tapioca-rendada.jpeg','Valor provisório',true,['tapioca-rendada.jpeg','tapioca-rendada.jpeg']),
+  make('Tapioca rendada','Tapioca de bordas crocantes com queijo dourado por fora e recheio cremoso.',18,'Tapiocas','breakfast','tapioca-rendada.jpeg','Foto da casa',true),
+  make('Tapioca de queijo e mussarela','Tapioca macia feita na chapa com queijo derretido.',12,'Tapiocas','breakfast','tapioca-rendada.jpeg'),
+  make('Tapioca de frango e queijo','Tapioca quentinha recheada com frango temperado e queijo.',12,'Tapiocas','breakfast','tapioca-rendada.jpeg'),
+  make('Tapioca de carne de sol','Tapioca regional recheada com carne de sol desfiada.',15,'Tapiocas','breakfast','tapioca-rendada.jpeg'),
+  make('Tapioca de coco','Tapioca feita na hora com recheio de coco.',10,'Tapiocas','breakfast','tapioca-rendada.jpeg'),
+  make('Sanduíche americano','Pão tostado com recheio clássico de sanduíche americano.',12,'Sanduíches','breakfast','menu-spring-roll.jpg','Foto ilustrativa'),
+  make('Sanduíche misto','Pão tostado com queijo e presunto.',8,'Sanduíches','breakfast','menu-spring-roll.jpg','Foto ilustrativa'),
+  make('Pão com ovos','Pão quentinho com ovos preparados na hora.',8,'Sanduíches','breakfast','menu-omelete.jpg','Foto ilustrativa'),
   make('Omelete de queijo e presunto','Omelete fofinha feita na hora, com queijo derretido e presunto.',14,'Omeletes','breakfast','cuscuz-recheado-2.jpeg'),
   make('Omelete de frango e queijo','Omelete dourada com frango temperado e queijo cremoso.',18,'Omeletes','breakfast','cuscuz-recheado-2.jpeg'),
   make('Omelete de camarão','Omelete feita na hora com camarões e temperos suaves.',20,'Omeletes','breakfast','cuscuz-recheado-2.jpeg'),
@@ -24,8 +30,16 @@ const breakfast=[
 
 const dinner=[
   make('Cerveja','Cerveja gelada. Consulte a marca disponível.',12,'Bebidas','dinner','cha.png'),
-  make('Filé à parmegiana','Filé empanado coberto com molho de tomate e queijo derretido, acompanhado de espaguete e batatas fritas.',54,'Jantar regional','dinner','file-parmegiana-1.jpeg','Valor provisório',true,['file-parmegiana-1.jpeg','file-parmegiana-2.jpeg']),
-  make('Talharim com camarão','Talharim envolvido em molho cremoso com camarões, finalizado com queijo e ervas.',49,'Jantar regional','dinner','talharim-camarao.jpeg','Valor provisório',true,['talharim-camarao.jpeg','talharim-camarao.jpeg']),
+  make('Filé à parmegiana','Filé empanado coberto com molho de tomate e queijo derretido, acompanhado de arroz e batatas fritas.',28,'Jantar regional','dinner','file-parmegiana-1.jpeg','',true),
+  make('Macaxeira com carne de sol','Macaxeira macia com carne de sol acebolada, servida como prato regional.',25,'Jantar regional','dinner','macaxeira-carne-sol.jpeg','Foto da casa',true),
+  make('Macaxeira recheada','Macaxeira recheada e gratinada, servida bem quente.',20,'Jantar regional','dinner','macaxeira-carne-sol.jpeg'),
+  make('Caldinho de feijão','Caldinho de feijão encorpado, servido quentinho.',10,'Petiscos','dinner','regional.png'),
+  make('Caldinho de camarão','Caldinho cremoso de camarão, servido quentinho.',12,'Petiscos','dinner','regional.png'),
+  make('Calabresa com fritas','Calabresa dourada acompanhada de batatas fritas.',25,'Petiscos','dinner','menu-fries.jpg'),
+  make('Filé com fritas','Filé grelhado acompanhado de batatas fritas.',30,'Petiscos','dinner','menu-fries.jpg'),
+  make('Batata fritas · petiscos','Porção de batatas fritas douradas.',15,'Petiscos','dinner','menu-fries.jpg'),
+  make('Caldo verde com calabresa','Caldo verde cremoso com calabresa.',16,'Sopas','dinner','regional.png'),
+  make('Sopa de macaxeira com carne de sol','Sopa regional de macaxeira com carne de sol.',17,'Sopas','dinner','regional.png'),
   make('Sunomono de salmão','Salada japonesa refrescante de pepino e salmão.',25,'Entradas','dinner','sushi.png'),
   make('Sunomono de pepino','Pepino fininho ao molho agridoce da casa.',12,'Entradas','dinner','sushi.png'),
   make('Sunomono misto','Pepino, salmão, kani e camarão em molho agridoce.',27,'Entradas','dinner','sushi.png'),
@@ -76,7 +90,9 @@ const dinner=[
   make('Aperol Spritz','Drink refrescante de Aperol, espumante e água com gás.',25,'Bebidas','dinner','cha.png'),
   make('Caipirinha','Drink clássico com limão, açúcar e cachaça.',17,'Bebidas','dinner','cha.png'),
   make('Caipirosca','Limão, açúcar e vodka em drink refrescante.',19,'Bebidas','dinner','cha.png'),
-  ...[['Coca-Cola lata',7],['Guaraná',7],['H2O',8.5],['Heineken',12],['Budweiser',10],['Stella Artois',12],['Água sem gás',3],['Água com gás',4]].map(([n,v])=>make(n,`${n} gelado para acompanhar sua refeição.`,v,'Bebidas','dinner','cha.png'))
+  ...[['Coca-Cola lata',7],['Guaraná',7],['H2O',8.5],['Heineken',12],['Budweiser',10],['Stella Artois',12],['Água sem gás',3],['Água com gás',4]].map(([n,v])=>make(n,`${n} gelado para acompanhar sua refeição.`,v,'Bebidas','dinner','cha.png')),
+  make('Vinho Adega do Vale suave · 750 ml','Vinho suave de 750 ml. Valor e disponibilidade sob consulta.',0,'Bebidas','dinner','menu-wine.jpg','Sob consulta'),
+  make('Vinho Quinta do Morgado','Vinho Quinta do Morgado. Valor e disponibilidade sob consulta.',0,'Bebidas','dinner','menu-wine.jpg','Sob consulta')
 ];
 
-export const catalog=[...breakfast,...dinner];
+export const catalog=[...breakfast,...dinner].map(product=>({...product,quoteOnly:product.badge==='Sob consulta'}));

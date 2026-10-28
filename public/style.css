@@ -191,6 +191,22 @@
 .menu-page .menu-section{padding-left:12px;padding-right:12px}.menu-page .menu-toolbar{top:67px;margin-top:26px;padding-top:8px}.menu-page .menu-search{min-height:38px;margin-bottom:4px}.menu-page .menu-search input{font-size:12px}.menu-page .category-tabs button{padding:12px 14px;font-size:12px}.menu-category-heading{padding:20px 12px 12px;font-family:var(--font);font-size:17px;font-weight:600}.menu-page .product-card{grid-template-columns:minmax(0,1fr) 92px;gap:10px;min-height:112px;padding:12px}.menu-page .product-image{width:90px;height:84px}.menu-page .product-body h3{font-size:14px;margin-bottom:5px}.menu-page .product-body p{font-size:11px;margin-bottom:6px}.menu-page .product-bottom strong{font-size:12px}.menu-page .add-btn{width:24px;height:24px;font-size:16px}.menu-page .period-divider{padding:17px 12px 8px}
 }
 .product-photo-manager{border:1px solid #e5e7e0;background:#fafbf8;padding:17px;display:grid;gap:11px}
+.site-footer{grid-template-columns:minmax(190px,1.1fr) minmax(290px,1.35fr) minmax(130px,.65fr);gap:42px}
+.site-footer>div{gap:12px}
+.site-footer .footer-identity p{max-width:250px;margin:16px 0 0}
+.site-footer .footer-contact,.site-footer .footer-links{font-size:12px;color:#c8cbc1;line-height:1.65}
+.site-footer .footer-contact strong,.site-footer .footer-links strong{color:#f7f2e9;font-size:10px;letter-spacing:.17em;text-transform:uppercase;margin-bottom:4px}
+.site-footer .footer-contact address{font-style:normal;color:#c8cbc1}
+.site-footer .footer-contact span{color:#a8aaa1}
+.admin-menu-period{margin:29px 0 40px}
+.admin-menu-period-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;border-bottom:1px solid #d9ded5;padding:0 0 11px;margin-bottom:17px}
+.admin-menu-period-head h2{font-size:30px;margin:0}
+.admin-menu-period-head span,.admin-menu-category-head span{font-size:11px;color:#849084}
+.admin-menu-category{margin:0 0 24px}
+.admin-menu-category-head{display:flex;align-items:center;justify-content:space-between;background:#e9eee7;padding:11px 16px}
+.admin-menu-category-head h3{font:700 13px var(--font);margin:0;color:#274132}
+.admin-menu-category .table-wrap{margin:0}
+@media(max-width:760px){.site-footer{grid-template-columns:1fr;gap:24px}.site-footer .footer-identity,.site-footer .footer-contact,.site-footer .footer-links{grid-column:1/-1}.site-footer>small{margin-top:6px}.admin-menu-period-head h2{font-size:25px}}
 .product-photo-manager>strong{font-size:12px;color:#263b2d}
 .product-photo-manager>p,.product-photo-manager>small{font-size:10px;color:#758074;line-height:1.6;margin:0}
 .product-photo-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px}
