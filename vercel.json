@@ -1,10 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "redirects": [
+    {"source": "/cardapio-02", "destination": "/cardapio", "permanent": true}
+  ],
   "rewrites": [
     {"source": "/", "destination": "/index.html"},
     {"source": "/cardapio", "destination": "/menu.html"},
-    {"source": "/cardapio-02", "destination": "/menu-02.html"},
     {"source": "/admin", "destination": "/admin.html"},
     {"source": "/estacao-web", "destination": "/web-station.html"},
     {"source": "/pagamento-demo", "destination": "/payment-demo.html"},

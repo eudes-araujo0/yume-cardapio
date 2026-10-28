@@ -381,9 +381,10 @@ async function handle(req,res){
     try { const stat=fs.statSync(appZip);res.writeHead(200,{'Content-Type':'application/zip','Content-Length':stat.size,'Content-Disposition':'attachment; filename="Yume-Estacao-Windows.zip"','Cache-Control':'no-store'});return fs.createReadStream(appZip).pipe(res); }
     catch { return fail(res,404,'Aplicativo ainda não empacotado.'); }
   }
-  if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/estacao-web'||p==='/estacao-web/'||p==='/cardapio'||p==='/cardapio/'||p==='/cardapio-02'||p==='/cardapio-02/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?'admin.html':p.startsWith('/estacao-web')?'web-station.html':p==='/'?'index.html':p.startsWith('/cardapio-02')?'menu-02.html':'menu.html');
+  if(req.method==='GET'&&(p==='/cardapio-02'||p==='/cardapio-02/')){res.writeHead(302,{Location:`/cardapio${url.search}`});return res.end();}
+  if(req.method==='GET'&&(p==='/'||p==='/admin'||p==='/admin/'||p==='/estacao-web'||p==='/estacao-web/'||p==='/cardapio'||p==='/cardapio/'||p==='/pagamento/retorno'))return serveFile(res,p.startsWith('/admin')?'admin.html':p.startsWith('/estacao-web')?'web-station.html':p==='/'?'index.html':'menu.html');
   if(req.method==='GET'&&p.startsWith('/assets/'))return serveFile(res,p.slice(1));
-  if(req.method==='GET'&&['/style.css','/menu-02.css','/web-station.css','/app.js','/admin.js','/web-station.js','/usb-receipt.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
+  if(req.method==='GET'&&['/style.css','/web-station.css','/app.js','/admin.js','/web-station.js','/usb-receipt.js','/payment-demo.js','/manifest.webmanifest','/admin-manifest.webmanifest','/sw.js','/gsap.min.js','/icon.svg'].includes(p))return serveFile(res,p.slice(1));
   return fail(res,404,'Página não encontrada.');
 }
 const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});
