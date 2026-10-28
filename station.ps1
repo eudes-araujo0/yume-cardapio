@@ -18,10 +18,16 @@ if (-not $script:cloudMode) {
 $script:session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 $script:authenticated = $false
 $script:printerReady = $false
+$script:autoMinimized = $false
 $script:orders = @()
 $script:lastOrders = ''
 $script:stationSettingsPath = Join-Path $appRoot 'station-settings.json'
 $script:savedStation = if (Test-Path -LiteralPath $script:stationSettingsPath) { try { Get-Content -LiteralPath $script:stationSettingsPath -Raw | ConvertFrom-Json } catch { $null } } else { $null }
+$stationIdPath = Join-Path $appRoot 'station-id.txt'
+$script:stationId = if (Test-Path -LiteralPath $stationIdPath) { (Get-Content -LiteralPath $stationIdPath -Raw).Trim() } else { [guid]::NewGuid().ToString() }
+if ($script:stationId -notmatch '^[a-f0-9-]{32,36}$') { $script:stationId = [guid]::NewGuid().ToString() }
+if (-not (Test-Path -LiteralPath $stationIdPath)) { Set-Content -LiteralPath $stationIdPath -Value $script:stationId -Encoding ASCII }
+$script:lastPrinterList = ''
 $font = [System.Drawing.Font]::new('Segoe UI', [single]10)
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Yume Estação · Pedidos e Impressão'
@@ -153,10 +159,14 @@ function Get-Orders {
     }
   } catch { Show-Error "Falha ao consultar pedidos: $($_.Exception.Message)" }
 }
+function Installed-Printers {
+  @( [System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { [string]$_ } | Sort-Object -Unique )
+}
+
 function Find-Printers {
   $printers.Items.Clear()
   try {
-    foreach ($printer in @(Get-Printer -ErrorAction Stop | Sort-Object Name)) { [void]$printers.Items.Add($printer.Name) }
+    foreach ($printer in @(Installed-Printers)) { [void]$printers.Items.Add($printer) }
     if ($printers.Items.Count) {
       $printers.SelectedIndex = 0
       if ($script:savedStation -and $script:savedStation.printer) {
@@ -166,6 +176,46 @@ function Find-Printers {
     }
     else { $status.Text = 'Nenhuma impressora instalada. A fila ficará pendente.' }
   } catch { Show-Error "Não foi possível consultar as impressoras: $($_.Exception.Message)" }
+}
+
+function Sync-PrinterAgent {
+  if (-not $script:cloudMode -or -not $script:authenticated) { return }
+  try {
+    $names = @(Installed-Printers)
+    $fingerprint = $names -join '|'
+    if ($fingerprint -ne $script:lastPrinterList) {
+      $printers.Items.Clear()
+      foreach ($name in $names) { [void]$printers.Items.Add($name) }
+      $script:lastPrinterList = $fingerprint
+    }
+    $payload = @{ stationId=$script:stationId; host=$env:COMPUTERNAME; printers=$names } | ConvertTo-Json -Compress
+    $selection = Invoke-RestMethod -Uri "$script:base/api/admin/printers/heartbeat" -Method Post -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout
+    $script:printerReady = [bool]$selection.available
+    if ($script:printerReady) {
+      $printers.SelectedItem = [string]$selection.printerName
+      if ($selection.receiptWidth -in @('58','80')) { $paper.SelectedItem = "$($selection.receiptWidth) mm" }
+      $status.Text = "Conectada: $($selection.printerName). A fila será impressa automaticamente."
+      $status.ForeColor = [System.Drawing.Color]::FromArgb(58, 100, 68)
+      $tray.Text = 'Yume Estação - impressora conectada'
+      if (-not $script:autoMinimized) { $script:autoMinimized = $true; $form.WindowState = 'Minimized' }
+    } elseif ($selection.printerName) {
+      $status.Text = "A impressora $($selection.printerName) não está disponível neste Windows. Selecione outra no painel."
+      $tray.Text = 'Yume Estação - impressora indisponível'
+    } else {
+      $status.Text = 'Impressoras enviadas ao painel. Escolha a impressora em Impressão.'
+      $tray.Text = 'Yume Estação - selecione a impressora'
+    }
+  } catch {
+    $script:printerReady = $false
+    $httpStatus = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+    if ($httpStatus -eq 401) {
+      $script:authenticated = $false
+      $form.Show()
+      $form.WindowState = 'Normal'
+      Show-Error 'A sessão expirou. Entre novamente para continuar a impressão.'
+    } else { Show-Error "Falha ao sincronizar impressoras: $($_.Exception.Message)" }
+    $tray.Text = 'Yume Estação - conexão interrompida'
+  }
 }
 
 function Process-CloudPrint {
@@ -235,7 +285,8 @@ $login.Add_Click({
     $password.Clear()
     $status.Text = 'Conectado ao painel.'
     Get-Orders
-    if ($script:savedStation -and [string]$printers.SelectedItem -eq [string]$script:savedStation.printer) { Connect-Printer }
+    if ($script:cloudMode) { Sync-PrinterAgent }
+    elseif ($script:savedStation -and [string]$printers.SelectedItem -eq [string]$script:savedStation.printer) { Connect-Printer }
     else { $status.Text = 'Selecione a impressora uma vez. Nas próximas aberturas, bastará sua senha.' }
   } catch { Show-Error 'Senha inválida ou servidor indisponível.' }
 })
@@ -305,7 +356,7 @@ $testPrint.Add_Click({
 })
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 5000
-$timer.Add_Tick({ Get-Orders; Process-CloudPrint })
+$timer.Add_Tick({ Sync-PrinterAgent; Get-Orders; Process-CloudPrint })
 $timer.Start()
 $countdownTimer = [System.Windows.Forms.Timer]::new()
 $countdownTimer.Interval = 1000
@@ -322,8 +373,22 @@ $countdownTimer.Add_Tick({
 })
 $countdownTimer.Start()
 Find-Printers
+$tray = [System.Windows.Forms.NotifyIcon]::new()
+$tray.Icon = [System.Drawing.SystemIcons]::Application
+$tray.Text = 'Yume Estação - aguardando acesso'
+$tray.Visible = $true
+$trayMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+$openTray = $trayMenu.Items.Add('Abrir Yume Estação')
+$openTray.Add_Click({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
+$exitTray = $trayMenu.Items.Add('Encerrar estação')
+$exitTray.Add_Click({ $form.Close() })
+$tray.ContextMenuStrip = $trayMenu
+$tray.Add_DoubleClick({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
+$form.Add_Resize({ if ($form.WindowState -eq 'Minimized') { $form.Hide(); $tray.BalloonTipTitle = 'Yume Estação'; $tray.BalloonTipText = 'A impressão continua ativa na bandeja do Windows.'; $tray.ShowBalloonTip(2500) } })
 [void]$form.ShowDialog()
 $timer.Stop()
 $countdownTimer.Stop()
+$tray.Visible = $false
+$tray.Dispose()
 if ($profile.Image) { $profile.Image.Dispose() }
 $form.Dispose()

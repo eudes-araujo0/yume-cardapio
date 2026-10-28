@@ -268,9 +268,9 @@ async function adminRoutes(req,res,path,url){
     if(!process.env.YUME_ADMIN_PASSWORD||!process.env.YUME_SESSION_SECRET)return fail(res,503,'Configure YUME_ADMIN_PASSWORD e YUME_SESSION_SECRET na Vercel.');
     const input=await body(req);
     if(clean(input.password)!==process.env.YUME_ADMIN_PASSWORD)return fail(res,401,'Senha incorreta.');
-    const expiry=String(Date.now()+12*60*60*1000);
+    const expiry=String(Date.now()+24*60*60*1000);
     const mac=createHmac('sha256',process.env.YUME_SESSION_SECRET).update(expiry).digest('hex');
-    res.setHeader('Set-Cookie',`yume_admin=${expiry}.${mac}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
+    res.setHeader('Set-Cookie',`yume_admin=${expiry}.${mac}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400`);
     return send(res,200,{ok:true});
   }
   if(req.method==='POST'&&path==='/api/admin/logout'){
@@ -423,8 +423,18 @@ async function adminRoutes(req,res,path,url){
     return res.status(200).send(exportCsv(orders));
   }
   if(req.method==='GET'&&path==='/api/admin/printers'){
+    const current=await settings(),rows=await query('SELECT station_id,host,printers,last_seen FROM printer_agents ORDER BY last_seen DESC LIMIT 10');
+    const stations=rows.map(row=>({id:row.station_id,host:row.host,lastSeen:row.last_seen,online:Date.now()-Date.parse(row.last_seen)<20_000,printers:JSON.parse(row.printers||'[]')}));
+    const printers=[...new Set(stations.filter(station=>station.online).flatMap(station=>station.printers))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    return send(res,200,{printers,stations,selected:current.printerName,error:stations.some(station=>station.online)?'':'Abra o aplicativo Yume Estação no Windows para detectar as impressoras.'});
+  }
+  if(req.method==='POST'&&path==='/api/admin/printers/heartbeat'){
+    const input=await body(req),stationId=clean(input.stationId),host=clean(input.host).slice(0,80);
+    if(!/^[a-f0-9-]{32,36}$/i.test(stationId)||!host||!Array.isArray(input.printers)||input.printers.length>50)return fail(res,400,'Dados da estação inválidos.');
+    const printers=[...new Set(input.printers.map(name=>clean(name).slice(0,140)).filter(Boolean))];
+    await query('INSERT INTO printer_agents(station_id,host,printers,last_seen) VALUES($1,$2,$3,$4) ON CONFLICT(station_id) DO UPDATE SET host=excluded.host,printers=excluded.printers,last_seen=excluded.last_seen',[stationId,host,JSON.stringify(printers),now()]);
     const current=await settings();
-    return send(res,200,{printers:current.printerName?[current.printerName]:[],error:'Escolha a impressora física no aplicativo Windows.'});
+    return send(res,200,{printerName:current.printerName,receiptWidth:current.receiptWidth,available:printers.includes(current.printerName)});
   }
   if(req.method==='PUT'&&path==='/api/admin/settings'){
     const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle'];

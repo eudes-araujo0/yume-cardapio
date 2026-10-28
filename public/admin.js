@@ -4,7 +4,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const date=s=>new Date(s).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const labels={overview:'Visão geral',orders:'Pedidos',tables:'Mesas & QR Code',products:'Cardápio',schedule:'Horários',printing:'Impressão',coupons:'Cupons',reports:'Relatórios',payments:'Pagamentos',fiscal:'Fiscal'};
 const statusText={awaiting_payment:'Aguardando pagamento',received:'Recebido',preparing:'Em preparo',ready:'Pronto',on_the_way:'A caminho',delivered:'Entregue',cancelled:'Cancelado'};
-const state={data:null,view:'overview',filter:'all',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,samplePreview:null,printTestBusy:false};
+const state={data:null,view:'overview',filter:'all',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,samplePreview:null,printTestBusy:false,printerInventory:null};
 function toast(msg){const el=$('#admin-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
 async function refresh(render=true,animate=true){state.data=await api('/api/admin/dashboard');if(!state.calendarMonth||state.calendarMonth===state.data.localDate.slice(0,7)){state.calendarMonth=state.data.localDate.slice(0,7);state.calendarDays=state.data.calendar;}$('#active-badge').textContent=state.data.metrics.active;$('#admin-clock').textContent=`Palmares · ${state.data.localTime}`;$('#download-app').classList.toggle('hidden',!state.data.appDownloadAvailable);if(render)renderView(animate,!animate);const operationClock=$('#operation-clock');if(operationClock)operationClock.textContent=`Horário de Palmares · ${state.data.localTime}`;}
@@ -66,15 +66,21 @@ function printJobTitle(job){
 function renderPrinting(){
   const s=state.data.settings,jobs=state.data.jobs,cloud=!!state.data.cloudMode;
   const waiting=jobs.filter(j=>['pending','awaiting_printer'].includes(j.status)).length;
-  return `${heading(cloud?'IMPRESSÃO ONLINE':'IMPRESSÃO LOCAL','Impressão','Comandas térmicas, fila persistente e reimpressão controlada.',`<a class="btn btn-primary btn-small" href="/estacao-web" target="_blank" rel="noopener">Conectar pelo site ↗</a><button id="sample-receipt" class="btn btn-outline btn-small">Ver exemplo da comanda</button><button id="test-print" class="btn btn-outline btn-small">Testar impressão</button>${cloud?'':'<button id="refresh-printers" class="btn btn-outline btn-small">Buscar impressoras ↻</button>'}`)}
-    <div class="notice-box">Abra <strong>Conectar pelo site</strong> no computador da cozinha, selecione a impressora USB e ative a estação. Se o navegador conseguir acessar a porta USB, cada comanda será enviada automaticamente quando o pedido entrar na fila. A Elgin i7 Plus usa bobina de 80 mm. Se o driver do Windows impedir o acesso direto, use o diálogo do navegador ou o aplicativo Windows. O teste gera apenas uma comanda de exemplo, sem pedido nem pagamento.</div>
+  const inventory=state.printerInventory||{printers:[],stations:[]};
+  const printers=inventory.printers||[];
+  const selected=s.printerName||'';
+  const currentOnline=printers.includes(selected);
+  const stations=inventory.stations||[];
+  const stationOnline=stations.some(station=>station.online);
+  return `${heading(cloud?'IMPRESSÃO ONLINE':'IMPRESSÃO LOCAL','Impressão','Comandas térmicas, fila persistente e reimpressão controlada.',`<button id="refresh-printers" class="btn btn-outline btn-small">Buscar impressoras ↻</button><button id="sample-receipt" class="btn btn-outline btn-small">Ver exemplo da comanda</button><button id="test-print" class="btn btn-outline btn-small">Testar impressão</button>`)}
+    <div class="notice-box">Instale a <strong>Yume Estação</strong> no computador da cozinha e entre com a senha do painel. Ela detecta as impressoras do Windows e permanece na bandeja, sem exigir uma aba aberta. Escolha a impressora abaixo e salve. As comandas liberadas entram automaticamente na fila. O teste imprime apenas um exemplo, sem criar pedido ou pagamento.</div>
     <div class="settings-grid">
-      ${cloud?`<div class="setting-card"><h3>Como conectar</h3><p>Estação web: seleção USB direta com envio automático, quando o navegador permitir acesso; diálogo manual como alternativa.</p><p>Aplicativo Windows: ${esc(s.printerName)||'ainda não conectado'}. Download opcional no topo do painel.</p><p>Formato padrão do painel: ${['58','80'].includes(s.receiptWidth)?esc(s.receiptWidth):'80'} mm. Para a Elgin i7 Plus, use 80 mm.</p></div>`:`<div class="setting-card"><h3>Configurar impressora</h3><form id="printer-form" class="admin-form">
-        <label>Modo de impressão<select name="printMode"><option value="browser" ${s.printMode==='browser'?'selected':''}>Pelo site · estação no navegador</option><option value="windows" ${s.printMode==='windows'?'selected':''}>Impressora Windows · fila automática</option><option value="simulation" ${s.printMode==='simulation'?'selected':''}>Simulação · somente teste</option></select></label>
-        <label>Impressora instalada<select name="printerName" id="printer-select"><option value="${esc(s.printerName)}">${esc(s.printerName)||'Clique em buscar impressoras'}</option></select></label>
+      <div class="setting-card"><h3>Impressora da cozinha</h3><p>${stationOnline?'● Estação Windows conectada':cloud?'Estação Windows desconectada. Abra o aplicativo no computador da cozinha.':'Impressoras instaladas neste computador.'}</p>${stations.filter(station=>station.online).map(station=>`<p><small>${esc(station.host)} · ${station.printers.length} impressora(s) detectada(s)</small></p>`).join('')}<form id="printer-form" class="admin-form">
+        <input type="hidden" name="printMode" value="windows">
+        <label>Impressoras disponíveis no Windows<select name="printerName" id="printer-select" required><option value="">${stationOnline?'Selecione uma impressora':'Aguardando estação Windows'}</option>${printers.map(name=>`<option value="${esc(name)}" ${name===selected?'selected':''}>${esc(name)}</option>`).join('')}${selected&&!currentOnline?`<option value="${esc(selected)}" selected disabled>${esc(selected)} · desconectada</option>`:''}</select></label>
         <label>Largura do papel<select name="receiptWidth"><option value="80" ${s.receiptWidth==='80'?'selected':''}>80 mm · padrão</option><option value="58" ${s.receiptWidth==='58'?'selected':''}>58 mm · compacta</option></select></label>
-        <button type="submit" class="btn btn-primary btn-small">Salvar configuração →</button>
-      </form></div>`}
+        <button type="submit" class="btn btn-primary btn-small" ${printers.length?'':'disabled'}>Salvar impressora →</button>
+      </form><p><small>Para a Elgin i7 Plus, use papel de 80 mm. ${cloud?'<a href="/estacao-web" target="_blank" rel="noopener">Usar estação no navegador ↗</a> (opcional; a aba precisa ficar aberta).':''}</small></p></div>
       <div class="setting-card"><h3>Estado da fila</h3><p><strong>${waiting} aguardando</strong> · ${jobs.filter(j=>j.status==='printed').length} enviados à estação · ${jobs.filter(j=>j.status==='error').length} exigem revisão</p><p>${jobs.filter(j=>j.status==='simulated').length} simulações de teste. Reimpressões preservam as vias anteriores no histórico.</p><div class="notice-box green">A prévia usa o mesmo conteúdo enviado à impressora. Comanda não fiscal, com número, itens, adicionais, observações e total.</div></div>
     </div>
     <div class="panel" style="margin-top:20px"><div class="panel-head"><h2>Histórico de impressão</h2></div><div class="panel-body printer-queue">${jobs.length?jobs.map(j=>`<div class="print-job"><div><strong>${printJobTitle(j)}</strong><small>${date(j.created_at)} · ${j.printer?esc(j.printer)+' · ':''}${j.attempts} tentativa(s)${j.error?' · '+esc(j.error):''}</small></div><span class="status-pill ${esc(j.status)}">${({awaiting_printer:'Aguardando impressora',pending:'Pendente',printing:'Enviando',printed:'Enviado',simulated:'Simulado',error:'Revisar erro'})[j.status]||esc(j.status)}</span>${j.status==='error'?`<button data-print-retry="${j.id}">Tentar novamente</button>`:''}</div>`).join(''):empty('Ainda não há impressões.')}</div></div>`;
@@ -132,7 +138,7 @@ function updateAdminCountdown(){
   });
 }
 setInterval(updateAdminCountdown,1000);
-function setView(v){state.view=v;state.filter='all';renderView();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
+function setView(v){state.view=v;state.filter='all';renderView();if(v==='printing')listPrinters(false);$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
 function modal(html){$('#admin-modal').innerHTML=html;$('#admin-modal-backdrop').classList.remove('hidden');if(window.gsap)gsap.fromTo('#admin-modal',{opacity:0,y:18},{opacity:1,y:0,duration:.25});}
 function closeModal(){$('#admin-modal-backdrop').classList.add('hidden')}
 function orderModal(id){
@@ -227,7 +233,15 @@ async function printTableCodes(){
   window.print();
 }
 window.addEventListener('afterprint',()=>document.body.classList.remove('printing-table-codes'));
-async function listPrinters(){try{const d=await api('/api/admin/printers');const select=$('#printer-select');if(!select)return;const current=state.data.settings.printerName;select.innerHTML=`<option value="">Selecione uma impressora</option>${d.printers.map(x=>`<option value="${esc(x)}" ${x===current?'selected':''}>${esc(x)}</option>`).join('')}`;toast(d.error||`${d.printers.length} impressora(s) encontrada(s).`);}catch(e){toast(e.message);}}
+async function listPrinters(showToast=true,render=true){
+  try{
+    const d=await api('/api/admin/printers');
+    const changed=JSON.stringify(state.printerInventory)!==JSON.stringify(d);
+    state.printerInventory=d;
+    if(render&&changed&&state.view==='printing'&&!document.activeElement?.closest('#printer-form'))renderView(false,true);
+    if(showToast)toast(d.error||`${d.printers.length} impressora(s) encontrada(s).`);
+  }catch(e){if(showToast)toast(e.message);}
+}
 $('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('#login-password').value})});$('#login-error').textContent='';$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();startPolling();}catch(err){$('#login-error').textContent=err.message;}};
 $('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearInterval(state.timer);$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
 $('#sidebar-toggle').onclick=()=>$('.admin-sidebar').classList.toggle('open');
@@ -272,7 +286,7 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('input',e=>{if(e.target.id!=='product-search')return;state.productSearch=e.target.value.toLowerCase();const pos=e.target.selectionStart;renderView(false);const input=$('#product-search');input.focus();input.setSelectionRange(pos,pos);});
 document.addEventListener('change',e=>{if(e.target.id==='product-period'){state.productPeriod=e.target.value;renderView(false);}if(e.target.id==='show-inactive'){state.showInactive=e.target.checked;renderView(false);}});
 function shouldRefreshView(){return ['overview','orders','tables','printing','reports'].includes(state.view)&&$('#admin-modal-backdrop').classList.contains('hidden')&&!document.activeElement?.closest('#printer-form');}
-async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{await refresh(shouldRefreshView(),false);}catch{}finally{state.polling=false;}}
+async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refresh(shouldRefreshView(),false);}catch{}finally{state.polling=false;}}
 function startPolling(){clearInterval(state.timer);state.timer=setInterval(pollDashboard,5000);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.timer)pollDashboard();});
 (async()=>{try{await api('/api/admin/session');$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();startPolling();}catch{}})();

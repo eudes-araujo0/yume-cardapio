@@ -5,21 +5,22 @@
 )
 $ErrorActionPreference = 'Stop'
 
-try {
-  $printer = Get-Printer -Name $PrinterName -ErrorAction Stop
-  $status = [string]$printer.PrinterStatus
-  $device = Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $PrinterName } | Select-Object -First 1
-  if ($status -match 'Offline|Error|Stopped|NotAvailable|OutOfPaper|PaperJam|DoorOpen' -or $device.WorkOffline -or $device.PrinterStatus -eq 7) {
-    [Console]::Error.WriteLine("Impressora indisponivel: $PrinterName ($status)")
-    exit 3
-  }
-} catch {
+Add-Type -AssemblyName System.Drawing
+$installed = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { [string]$_ })
+if ($PrinterName -notin $installed) {
   [Console]::Error.WriteLine("Impressora nao encontrada: $PrinterName")
   exit 3
 }
+try {
+  $printer = Get-Printer -Name $PrinterName -ErrorAction Stop
+  $status = [string]$printer.PrinterStatus
+  if ($status -match 'Offline|Error|Stopped|NotAvailable|OutOfPaper|PaperJam|DoorOpen') {
+    [Console]::Error.WriteLine("Impressora indisponivel: $PrinterName ($status)")
+    exit 3
+  }
+} catch { }
 
 try {
-  Add-Type -AssemblyName System.Drawing
   $receipt = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
   $lines = @($receipt.lines)
   $document = [System.Drawing.Printing.PrintDocument]::new()

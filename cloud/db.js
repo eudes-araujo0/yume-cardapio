@@ -73,6 +73,9 @@ export const schema=[
   `CREATE TABLE IF NOT EXISTS special_dates (date TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_print_jobs_status ON print_jobs(status,id)`,
+  `CREATE TABLE IF NOT EXISTS printer_agents (
+    station_id TEXT PRIMARY KEY,host TEXT NOT NULL,printers TEXT NOT NULL,last_seen TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_printer_agents_last_seen ON printer_agents(last_seen DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_events_order ON events(order_id,id)`
 ];
 
