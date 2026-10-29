@@ -18,8 +18,11 @@ async function request(route, payload) {
       body: JSON.stringify(payload),
       signal: controller.signal
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(`InfinitePay retornou HTTP ${response.status}.`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = [data?.message, data?.error?.message, typeof data?.error === 'string' ? data.error : ''].find(value => typeof value === 'string' && value.trim());
+      throw new Error(`InfinitePay retornou HTTP ${response.status}${message ? `: ${message.replace(/\s+/g, ' ').slice(0, 120)}` : ''}.`);
+    }
     return data;
   } finally { clearTimeout(timer); }
 }

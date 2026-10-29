@@ -158,6 +158,18 @@ if(!db.prepare("SELECT 1 FROM settings WHERE key='officialMenuPhotoLabels2026102
   db.prepare("UPDATE products SET badge='Foto da casa' WHERE name='Tapioca rendada' AND badge='Valor provisório'").run();
   putSetting.run('officialMenuPhotoLabels20261028','true');
 }
+if(!db.prepare("SELECT 1 FROM settings WHERE key='juiceFlavorsRequired20261029'").get()){
+  for(const row of db.prepare("SELECT id,name,extras FROM products WHERE name IN ('Suco de polpa','Suco de polpa · copo')").all()){
+    const existing=JSON.parse(row.extras||'[]');
+    if(existing.some(option=>option.requiredGroup))continue;
+    const flavors=existing.filter(option=>/^Suco de /i.test(option.name));
+    const choices=flavors.length>=2?existing.map(option=>flavors.includes(option)?{...option,requiredGroup:'Sabor do suco'}:option):existing.length===0?catalog.find(item=>item.name===row.name)?.extras:null;
+    if(choices)db.prepare('UPDATE products SET extras=? WHERE id=?').run(JSON.stringify(choices),row.id);
+  }
+  putSetting.run('juiceFlavorsRequired20261029','true');
+}
+db.prepare("UPDATE products SET description='Suco gelado de polpa. Escolha seu sabor favorito.' WHERE name='Suco de polpa' AND description='Suco gelado de polpa. Consulte os sabores disponíveis.'").run();
+db.prepare("UPDATE products SET description='Suco de polpa gelado. Escolha seu sabor favorito.' WHERE name='Suco de polpa · copo' AND description='Suco de polpa gelado. Consulte os sabores disponíveis.'").run();
 db.prepare('INSERT OR IGNORE INTO coupons (code,percent,active) VALUES (?,?,?)').run('YUME10',10,1);
 
 const secretPath = path.join(dataDir,'session-secret');
@@ -293,7 +305,12 @@ async function handle(req,res){
       const parts=comboItemsOf(product),ingredients=new Map(parts.map(part=>[Number(part.productId),db.prepare("SELECT * FROM products WHERE id=? AND active=1 AND quote_only=0 AND period IN (?,'both')").get(Number(part.productId),period)]));
       const combo=parts.length?comboDetails(product,ingredients,period):null;
       if(parts.length&&(!combo||combo.originalPrice<=product.price))return fail(res,409,'Este combo mudou. Atualize o cardápio para continuar.');
-      const allowed=JSON.parse(product.extras||'[]'),selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(x=>x.id===id)).filter(Boolean);
+      const allowed=JSON.parse(product.extras||'[]'),selectedIds=Array.isArray(entry.extras)?entry.extras:[];
+      if(selectedIds.length>allowed.length||new Set(selectedIds).size!==selectedIds.length||selectedIds.some(id=>!allowed.some(extra=>extra.id===id)))return fail(res,409,'As opções deste produto mudaram. Escolha novamente antes de continuar.');
+      const selected=selectedIds.map(id=>allowed.find(extra=>extra.id===id));
+      for(const group of new Set(allowed.map(extra=>extra.requiredGroup).filter(Boolean))){
+        if(selected.filter(extra=>extra.requiredGroup===group).length!==1)return fail(res,409,`Escolha uma opção de ${group} para ${product.name}.`);
+      }
       const unit=product.price+selected.reduce((n,x)=>n+x.price,0),lineTotal=unit*qty;subtotal+=lineTotal;
       items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,components:combo?.components||[],note:clean(entry.note).slice(0,120),image:product.image});
     }
@@ -399,7 +416,21 @@ async function handle(req,res){
       const r=db.prepare('INSERT INTO products(name,description,price,category,period,image,badge,popular,active,extras,images,quote_only,combo_items) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);
       return json(res,201,{id:Number(r.lastInsertRowid),originalPrice:combo.originalPrice});
     }
-    if(req.method==='PUT'&&p==='/api/admin/products'){const b=await body(req);const id=Number(b.id),price=Number(b.price);if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');const extras=Array.isArray(b.extras)?b.extras.filter(x=>x&&clean(x.id)&&clean(x.name)&&Number.isInteger(Number(x.price))).map(x=>({id:clean(x.id),name:clean(x.name),price:Number(x.price)})):[];let image,images;try{({image,images}=validateProductPhotos(b));}catch(error){return fail(res,400,error.message);}const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images),b.quoteOnly?1:0];if(id){const r=db.prepare("UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=? AND combo_items='[]'").run(...values,id);return r.changes?json(res,200,{id}):fail(res,404,'Produto não encontrado.');}const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});}
+    if(req.method==='PUT'&&p==='/api/admin/products'){
+      const b=await body(req),id=Number(b.id),price=Number(b.price);
+      if(!clean(b.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(b.period))return fail(res,400,'Produto inválido.');
+      if(b.extras!==undefined&&!Array.isArray(b.extras))return fail(res,400,'Opções do produto inválidas.');
+      const rawExtras=b.extras||[];
+      if(rawExtras.length>30||rawExtras.some(extra=>!extra||!clean(extra.id)||!clean(extra.name)||!Number.isInteger(Number(extra.price))||Number(extra.price)<0||Number(extra.price)>100000))return fail(res,400,'Opções do produto inválidas.');
+      const extras=rawExtras.map(extra=>({id:clean(extra.id).slice(0,50),name:clean(extra.name).slice(0,80),price:Number(extra.price),...(clean(extra.requiredGroup)?{requiredGroup:clean(extra.requiredGroup).slice(0,60)}:{})}));
+      if(new Set(extras.map(extra=>extra.id)).size!==extras.length)return fail(res,400,'Cada opção precisa ter um código diferente.');
+      const groups=[...new Set(extras.map(extra=>extra.requiredGroup).filter(Boolean))];
+      if(groups.some(group=>extras.filter(extra=>extra.requiredGroup===group).length<2))return fail(res,400,'Cada escolha obrigatória precisa de pelo menos duas opções.');
+      let image,images;try{({image,images}=validateProductPhotos(b));}catch(error){return fail(res,400,error.message);}
+      const values=[clean(b.name).slice(0,100),clean(b.description).slice(0,350),price,clean(b.category).slice(0,60),b.period,image,clean(b.badge).slice(0,50),b.popular?1:0,b.active?1:0,JSON.stringify(extras),JSON.stringify(images),b.quoteOnly?1:0];
+      if(id){const r=db.prepare("UPDATE products SET name=?,description=?,price=?,category=?,period=?,image=?,badge=?,popular=?,active=?,extras=?,images=?,quote_only=? WHERE id=? AND combo_items='[]'").run(...values,id);return r.changes?json(res,200,{id}):fail(res,404,'Produto não encontrado.');}
+      const r=db.prepare('INSERT INTO products (name,description,price,category,period,image,badge,popular,active,extras,images,quote_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(...values);return json(res,201,{id:Number(r.lastInsertRowid)});
+    }
     const productPath=p.match(/^\/api\/admin\/products\/(\d+)$/);
     if(req.method==='PATCH'&&productPath){const b=await body(req);if(typeof b.active!=='boolean')return fail(res,400,'Informe se o produto está ativo.');const r=db.prepare('UPDATE products SET active=? WHERE id=?').run(b.active?1:0,Number(productPath[1]));return r.changes?json(res,200,{id:Number(productPath[1]),active:b.active}):fail(res,404,'Produto não encontrado.');}
     if(req.method==='DELETE'&&productPath){const r=db.prepare('DELETE FROM products WHERE id=?').run(Number(productPath[1]));return r.changes?json(res,200,{deleted:true,id:Number(productPath[1])}):fail(res,404,'Produto não encontrado.');}

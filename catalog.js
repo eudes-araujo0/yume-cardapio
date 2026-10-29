@@ -23,7 +23,7 @@ const breakfast=[
   make('Café coado','Café passado na hora para acompanhar o café da manhã.',2,'Cafés & bebidas','breakfast','cafe.png'),
   make('Café com leite','Café coado com leite quente.',3,'Cafés & bebidas','breakfast','cafe.png'),
   make('Capuccino','Café, leite cremoso e uma camada leve de espuma.',6,'Cafés & bebidas','breakfast','cafe.png'),
-  make('Suco de polpa','Suco gelado de polpa. Consulte os sabores disponíveis.',6,'Cafés & bebidas','breakfast','cha.png'),
+  make('Suco de polpa','Suco gelado de polpa. Escolha seu sabor favorito.',6,'Cafés & bebidas','breakfast','cha.png','',false,null,[{id:'choice0',name:'Maracujá',price:0,requiredGroup:'Sabor do suco'},{id:'choice1',name:'Goiaba',price:0,requiredGroup:'Sabor do suco'},{id:'choice2',name:'Acerola',price:0,requiredGroup:'Sabor do suco'}]),
   make('Suco de fruta','Fruta batida na hora. Consulte os sabores disponíveis.',7,'Cafés & bebidas','breakfast','cha.png'),
   make('Refrigerante','Refrigerante gelado para acompanhar sua refeição.',7,'Cafés & bebidas','breakfast','cha.png')
 ];
@@ -85,7 +85,7 @@ const dinner=[
   make('Frango xadrez','Frango e legumes ao molho oriental, acompanhado de arroz chop suey.',25,'Pratos quentes','dinner','regional.png'),
   make('Carne acebolada','Carne acebolada acompanhada de arroz chop suey.',27,'Pratos quentes','dinner','regional.png'),
   make('Suco de fruta · copo','Suco feito com fruta. Consulte os sabores disponíveis.',8,'Bebidas','dinner','cha.png'),
-  make('Suco de polpa · copo','Suco de polpa gelado. Consulte os sabores disponíveis.',6,'Bebidas','dinner','cha.png'),
+  make('Suco de polpa · copo','Suco de polpa gelado. Escolha seu sabor favorito.',6,'Bebidas','dinner','cha.png','',false,null,[{id:'choice0',name:'Maracujá',price:0,requiredGroup:'Sabor do suco'},{id:'choice1',name:'Goiaba',price:0,requiredGroup:'Sabor do suco'},{id:'choice2',name:'Acerola',price:0,requiredGroup:'Sabor do suco'}]),
   make('Vinho Trapiche Vineyards seco','Garrafa de vinho tinto seco.',60,'Bebidas','dinner','cha.png'),
   make('Aperol Spritz','Drink refrescante de Aperol, espumante e água com gás.',25,'Bebidas','dinner','cha.png'),
   make('Caipirinha','Drink clássico com limão, açúcar e cachaça.',17,'Bebidas','dinner','cha.png'),

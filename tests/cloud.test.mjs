@@ -274,5 +274,21 @@ await request('PATCH',`/api/admin/products/${coffee.id}`,{active:false},cookie);
 assert.equal((await request('GET','/api/bootstrap')).result.products.some(product=>product.id===comboId),false);
 assert.equal((await request('POST','/api/orders',{customer:'Cliente Combo',phone:'81999999999',fulfillment:'pickup',payment:'Dinheiro na entrega',items:[{productId:comboId,qty:1,extras:[],note:''}]})).status,409);
 await request('PATCH',`/api/admin/products/${coffee.id}`,{active:true},cookie);
+const juice=(await request('GET','/api/bootstrap')).result.products.find(product=>product.name==='Suco de polpa');
+assert.equal(juice.extras.filter(extra=>extra.requiredGroup==='Sabor do suco').length,3);
+const juiceOptions=[
+  {id:'choice0',name:'Manga',price:0,requiredGroup:'Sabor do suco'},
+  {id:'choice1',name:'Graviola',price:100,requiredGroup:'Sabor do suco'}
+];
+response=await request('PUT','/api/admin/products',{...juice,extras:juiceOptions},cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+const juiceOrder={customer:'Cliente Suco',phone:'81999999999',fulfillment:'pickup',payment:'Dinheiro na entrega',items:[{productId:juice.id,qty:1,extras:[],note:''}]};
+assert.equal((await request('POST','/api/orders',juiceOrder)).status,409);
+assert.equal((await request('POST','/api/orders',{...juiceOrder,items:[{...juiceOrder.items[0],extras:['choice0','choice1']}]})).status,409);
+response=await request('POST','/api/orders',{...juiceOrder,items:[{...juiceOrder.items[0],extras:['choice1']}]});
+assert.equal(response.status,201,JSON.stringify(response.result));
+const juiceCreated=(await request('GET',`/api/orders/${response.result.id}?token=${response.result.token}`)).result.order;
+assert.equal(juiceCreated.items[0].extras[0].name,'Graviola');
+assert.equal(juiceCreated.items[0].lineTotal,700);
 await pg.close();
 console.log('Cloud API: horários, combos, pedidos, 10 mesas, QR Codes, cozinha e conta final OK.');

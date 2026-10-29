@@ -195,7 +195,13 @@ async function publicRoutes(req,res,path,url){
       const combo=comboItemsOf(product).length?comboDetails(product,byId,period):null;
       if(comboItemsOf(product).length&&(!combo||combo.originalPrice<=product.price))return fail(res,409,'Este combo mudou. Atualize o cardápio para continuar.');
       const allowed=JSON.parse(product.extras||'[]');
-      const selected=(Array.isArray(entry.extras)?entry.extras:[]).map(id=>allowed.find(extra=>extra.id===id)).filter(Boolean);
+      const selectedIds=Array.isArray(entry.extras)?entry.extras:[];
+      if(selectedIds.length>allowed.length||new Set(selectedIds).size!==selectedIds.length||selectedIds.some(id=>!allowed.some(extra=>extra.id===id)))return fail(res,409,'As opções deste produto mudaram. Escolha novamente antes de continuar.');
+      const selected=selectedIds.map(id=>allowed.find(extra=>extra.id===id));
+      const requiredGroups=[...new Set(allowed.map(extra=>extra.requiredGroup).filter(Boolean))];
+      for(const group of requiredGroups){
+        if(selected.filter(extra=>extra.requiredGroup===group).length!==1)return fail(res,409,`Escolha uma opção de ${group} para ${product.name}.`);
+      }
       const unit=product.price+selected.reduce((sum,extra)=>sum+extra.price,0),lineTotal=unit*qty;
       subtotal+=lineTotal;
       items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,components:combo?.components||[],note:clean(entry.note).slice(0,120),image:product.image});
@@ -385,17 +391,18 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
     await retryOwnerEmails(1);
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
-    const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows,emailSummary]=await Promise.all([
+    const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows,emailSummary,checkoutErrors]=await Promise.all([
       latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
       query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory(),
-      query("SELECT status,COUNT(*)::integer AS count FROM owner_notifications GROUP BY status")
+      query("SELECT status,COUNT(*)::integer AS count FROM owner_notifications GROUP BY status"),
+      query("SELECT e.order_id,e.detail,e.created_at FROM events e JOIN orders o ON o.id=e.order_id WHERE e.event='payment_error' AND o.payment_status='pending' AND COALESCE(o.payment_url,'')='' ORDER BY e.id DESC LIMIT 1")
     ]);
     const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
     const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
     return send(res,200,{orders,products:catalogOut(products),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
-      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
+      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),lastCheckoutError:checkoutErrors[0]||null,ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
       period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
   }
@@ -515,7 +522,13 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='PUT'&&path==='/api/admin/products'){
     const input=await body(req),id=Number(input.id),price=Number(input.price);
     if(!clean(input.name)||!Number.isInteger(price)||price<0||!['breakfast','dinner','both'].includes(input.period))return fail(res,400,'Produto inválido.');
-    const extras=Array.isArray(input.extras)?input.extras.filter(extra=>extra&&clean(extra.id)&&clean(extra.name)&&Number.isInteger(Number(extra.price))).map(extra=>({id:clean(extra.id),name:clean(extra.name),price:Number(extra.price)})):[];
+    if(input.extras!==undefined&&!Array.isArray(input.extras))return fail(res,400,'Opções do produto inválidas.');
+    const rawExtras=input.extras||[];
+    if(rawExtras.length>30||rawExtras.some(extra=>!extra||!clean(extra.id)||!clean(extra.name)||!Number.isInteger(Number(extra.price))||Number(extra.price)<0||Number(extra.price)>100000))return fail(res,400,'Opções do produto inválidas.');
+    const extras=rawExtras.map(extra=>({id:clean(extra.id).slice(0,50),name:clean(extra.name).slice(0,80),price:Number(extra.price),...(clean(extra.requiredGroup)?{requiredGroup:clean(extra.requiredGroup).slice(0,60)}:{})}));
+    if(new Set(extras.map(extra=>extra.id)).size!==extras.length)return fail(res,400,'Cada opção precisa ter um código diferente.');
+    const groups=[...new Set(extras.map(extra=>extra.requiredGroup).filter(Boolean))];
+    if(groups.some(group=>extras.filter(extra=>extra.requiredGroup===group).length<2))return fail(res,400,'Cada escolha obrigatória precisa de pelo menos duas opções.');
     let image,images;try{({image,images}=validateProductPhotos(input));}catch(error){return fail(res,400,error.message);}
     const values=[clean(input.name).slice(0,100),clean(input.description).slice(0,350),price,clean(input.category).slice(0,60),input.period,image,clean(input.badge).slice(0,50),input.popular?1:0,input.active?1:0,JSON.stringify(extras),JSON.stringify(images.length?images:[image]),input.quoteOnly?1:0];
     if(id){

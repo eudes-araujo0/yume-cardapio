@@ -131,6 +131,19 @@ export async function ensureDatabase(){
       await query(`DELETE FROM products WHERE name NOT IN (${nameParams})`,names);
       await query("INSERT INTO settings(key,value) VALUES('official_menu_20261028','true') ON CONFLICT(key) DO NOTHING");
     }
+    if(!(await query("SELECT 1 FROM settings WHERE key='juice_flavors_required_20261029'")).length){
+      const drinks=await query("SELECT id,name,extras FROM products WHERE name IN ('Suco de polpa','Suco de polpa · copo')");
+      for(const drink of drinks){
+        const existing=JSON.parse(drink.extras||'[]');
+        if(existing.some(option=>option.requiredGroup))continue;
+        const flavors=existing.filter(option=>/^Suco de /i.test(option.name));
+        const choices=flavors.length>=2?existing.map(option=>flavors.includes(option)?{...option,requiredGroup:'Sabor do suco'}:option):existing.length===0?catalog.find(item=>item.name===drink.name)?.extras:null;
+        if(choices)await query('UPDATE products SET extras=$1 WHERE id=$2',[JSON.stringify(choices),drink.id]);
+      }
+      await query("INSERT INTO settings(key,value) VALUES('juice_flavors_required_20261029','true') ON CONFLICT(key) DO NOTHING");
+    }
+    await query("UPDATE products SET description='Suco gelado de polpa. Escolha seu sabor favorito.' WHERE name='Suco de polpa' AND description='Suco gelado de polpa. Consulte os sabores disponíveis.'");
+    await query("UPDATE products SET description='Suco de polpa gelado. Escolha seu sabor favorito.' WHERE name='Suco de polpa · copo' AND description='Suco de polpa gelado. Consulte os sabores disponíveis.'");
     await query("INSERT INTO coupons(code,percent,active) VALUES('YUME10',10,1) ON CONFLICT(code) DO NOTHING");
   })().catch(error=>{initialization=null;throw error;});
   return initialization;
