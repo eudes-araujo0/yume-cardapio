@@ -17,7 +17,7 @@ A InfiniteTag `eudes-junior12` é editável em **Painel > Pagamentos**. Para ati
 
 ## Avisos por e-mail
 
-Na conta Resend que já possui `yumeculinariaoriental.com.br` verificado, crie uma API Key com permissão de envio. Cadastre `RESEND_API_KEY` nas variáveis de **produção** da Vercel, sem enviá-la por chat ou colocá-la no repositório. `YUME_OWNER_EMAIL` define o destinatário (padrão: `yumecontroledevendas@gmail.com`) e `RESEND_FROM_EMAIL` define o remetente (padrão: `Yume <pedidos@yumeculinariaoriental.com.br>`). Após alterar variáveis, faça um novo deploy.
+Na conta Resend que já possui `yumeculinariaoriental.com.br` verificado, crie uma API Key com permissão de envio. Cadastre `RESEND_API_KEY` nas variáveis de **produção** da Vercel, sem enviá-la por chat ou colocá-la no repositório. `YUME_OWNER_EMAIL` define o destinatário (padrão: `controledevendasyume@gmail.com`) e `RESEND_FROM_EMAIL` define o remetente (padrão: `Yume <pedidos@yumeculinariaoriental.com.br>`). Após alterar variáveis, faça um novo deploy.
 
 O servidor registra avisos em uma fila persistente e tenta novamente quando o painel é consultado. Uma venda online gera e-mail somente depois da confirmação via InfinitePay; se a operadora fornecer o `receipt_url` após o retorno, um segundo e-mail envia o link do comprovante. O pagamento registrado pelo atendente ao fechar uma mesa também gera o resumo da conta. Pagamentos em dinheiro na entrega ainda não possuem confirmação de recebimento no sistema e não são descritos como venda paga. Os resumos e comandas não são notas fiscais.
 

@@ -37,7 +37,7 @@ try{
   assert.equal(await sendOwnerEmail('online-paid-42'),true);
   assert.equal(await sendOwnerEmail('online-paid-42'),false);
   assert.equal(sent.length,1);
-  assert.equal(sent[0].body.to[0],'yumecontroledevendas@gmail.com');
+  assert.equal(sent[0].body.to[0],'controledevendasyume@gmail.com');
   assert.match(sent[0].body.text,/Cuscuz recheado/);
   assert.match(sent[0].body.text,/R\$\s*37,00/);
   assert.equal(validInfinitePayReceiptUrl('https://evil.example/comprovante'),'');

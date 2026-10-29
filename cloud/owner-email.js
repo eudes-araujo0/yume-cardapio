@@ -128,7 +128,7 @@ export async function sendOwnerEmail(eventKey){
       },
       body:JSON.stringify({
         from:process.env.RESEND_FROM_EMAIL?.trim()||'Yume <pedidos@yumeculinariaoriental.com.br>',
-        to:[process.env.YUME_OWNER_EMAIL?.trim()||'yumecontroledevendas@gmail.com'],
+        to:[process.env.YUME_OWNER_EMAIL?.trim()||'controledevendasyume@gmail.com'],
         subject:payload.subject,text:payload.text
       }),
       signal:AbortSignal.timeout(7000)

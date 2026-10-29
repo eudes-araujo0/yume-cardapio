@@ -313,7 +313,10 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='POST'&&path==='/api/admin/email/test'){
     if(!process.env.RESEND_API_KEY)return fail(res,409,'Cadastre RESEND_API_KEY na Vercel antes de testar.');
     const key=await queueTestOwnerEmail();
-    return await sendOwnerEmail(key)?send(res,200,{ok:true}):fail(res,502,'O teste ficou pendente na fila de e-mails. Confira a chave e o domínio Resend.');
+    if(await sendOwnerEmail(key))return send(res,200,{ok:true});
+    const [notice]=await query('UPDATE owner_notifications SET status=$2 WHERE event_key=$1 AND kind=$3 RETURNING error',[key,'failed','test']);
+    if(notice?.error==='Resend HTTP 401')return fail(res,502,'A Resend recusou a API Key (HTTP 401). Substitua RESEND_API_KEY na Vercel e faça um novo deploy antes de testar novamente.');
+    return fail(res,502,`A Resend recusou o teste${notice?.error?.startsWith('Resend HTTP ')?` (${notice.error})`:''}. Confira a chave, o domínio verificado e o remetente.`);
   }
   if(req.method==='POST'&&path==='/api/admin/images'){
     let photo;try{photo=parseProductImage((await body(req)).dataUrl);}catch(error){return fail(res,400,error.message);}
@@ -392,7 +395,7 @@ async function adminRoutes(req,res,path,url){
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
     return send(res,200,{orders,products:catalogOut(products),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
-      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'yumecontroledevendas@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
+      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
       period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
   }
