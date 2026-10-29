@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#1d2923">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Seu pedido · Yume</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/payment-return.css">
+  <script src="/payment-return.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/" aria-label="Yume, início"><img src="/assets/logo-perfil.png" alt=""><span>YUME<small>ORIENTAL & REGIONAL</small></span></a><a href="/cardapio">Ver cardápio <span aria-hidden="true">↗</span></a></header>
+  <main class="page-shell">
+    <div class="eyebrow">SEU PEDIDO NA YUME</div>
+    <section class="intro" aria-live="polite">
+      <div class="status-symbol" id="status-symbol" aria-hidden="true"><span class="spinner"></span></div>
+      <div><div class="status-label" id="status-label">CONFERINDO PAGAMENTO</div><h1 id="headline">Estamos confirmando<br><em>seu pagamento.</em></h1><p id="intro-text">Assim que a InfinitePay confirmar, seu pedido seguirá para a cozinha automaticamente.</p></div>
+    </section>
+    <div class="content-grid">
+      <section class="card" aria-labelledby="steps-title"><div class="card-header"><span class="eyebrow">ACOMPANHAMENTO</span><h2 id="steps-title">Cada etapa do seu pedido</h2><p id="order-reference">Carregando pedido...</p></div><div id="timeline" class="timeline"></div><div id="kitchen" class="kitchen-note"></div></section>
+      <aside class="card order-card" aria-labelledby="items-title"><div class="card-header"><span class="eyebrow">RESUMO</span><h2 id="items-title">O que vem por aí</h2></div><div id="items" class="items"></div><div id="order-total" class="order-total"></div><a id="track-link" class="primary-link" href="/cardapio">Acompanhar no cardápio <span aria-hidden="true">→</span></a><p class="helper">Esta página atualiza automaticamente. Você pode voltar pelo link do pedido salvo no celular.</p></aside>
+    </div>
+    <p id="page-error" class="page-error" role="alert" hidden></p>
+  </main>
+  <footer>YUME · CULINÁRIA ORIENTAL E REGIONAL <span>Palmares, PE</span></footer>
+</body>
+</html>

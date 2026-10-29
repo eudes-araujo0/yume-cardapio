@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "redirects": [
+    {"source": "/:path((?!api/).*)", "has": [{"type": "host", "value": "yume-cardapio.vercel.app"}], "destination": "https://www.yumeculinariaoriental.com.br/:path", "permanent": true},
     {"source": "/admin.html", "destination": "/admin", "permanent": false},
     {"source": "/cardapio-02", "destination": "/cardapio", "permanent": true},
     {"source": "/cardapio-02/", "destination": "/cardapio", "permanent": true}
@@ -12,7 +13,7 @@
     {"source": "/admin", "destination": "/api/index?route=admin-page"},
     {"source": "/estacao-web", "destination": "/web-station.html"},
     {"source": "/pagamento-demo", "destination": "/payment-demo.html"},
-    {"source": "/pagamento/retorno", "destination": "/menu.html"},
+    {"source": "/pagamento/retorno", "destination": "/payment-return.html"},
     {"source": "/download-app", "destination": "/api/index?route=download-app"},
     {"source": "/api/:path*", "destination": "/api/index?route=:path*"}
   ]

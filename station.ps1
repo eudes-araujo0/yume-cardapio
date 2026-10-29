@@ -10,7 +10,7 @@ Add-Type -AssemblyName System.Drawing
 $statePath = Join-Path $appRoot 'data\app-process.json'
 $stationPort = if (Test-Path -LiteralPath $statePath) { try { [int](Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).port } catch { 4173 } } else { 4173 }
 $script:base = if ($script:cloudMode) { $env:YUME_CLOUD_URL.TrimEnd('/') } else { "http://127.0.0.1:$stationPort" }
-$script:requestTimeout = if ($script:cloudMode) { 25 } else { 3 }
+$script:requestTimeout = if ($script:cloudMode) { 8 } else { 3 }
 if (-not $script:cloudMode) {
   try { Invoke-RestMethod -Uri "$script:base/api/bootstrap" -TimeoutSec 2 | Out-Null }
   catch { $script:base = 'http://127.0.0.1:4173' }
@@ -21,9 +21,15 @@ $script:printerReady = $false
 $script:autoMinimized = $false
 $script:orders = @()
 $script:lastOrders = ''
-$script:stationSettingsPath = Join-Path $appRoot 'station-settings.json'
+$settingsRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'YumeEstacao'
+if (-not (Test-Path -LiteralPath $settingsRoot)) { New-Item -ItemType Directory -Path $settingsRoot -Force | Out-Null }
+$script:stationSettingsPath = Join-Path $settingsRoot 'station-settings.json'
+$legacySettingsPath = Join-Path $appRoot 'station-settings.json'
+if (-not (Test-Path -LiteralPath $script:stationSettingsPath) -and (Test-Path -LiteralPath $legacySettingsPath)) { Copy-Item -LiteralPath $legacySettingsPath -Destination $script:stationSettingsPath }
 $script:savedStation = if (Test-Path -LiteralPath $script:stationSettingsPath) { try { Get-Content -LiteralPath $script:stationSettingsPath -Raw | ConvertFrom-Json } catch { $null } } else { $null }
-$stationIdPath = Join-Path $appRoot 'station-id.txt'
+$stationIdPath = Join-Path $settingsRoot 'station-id.txt'
+$legacyStationIdPath = Join-Path $appRoot 'station-id.txt'
+if (-not (Test-Path -LiteralPath $stationIdPath) -and (Test-Path -LiteralPath $legacyStationIdPath)) { Copy-Item -LiteralPath $legacyStationIdPath -Destination $stationIdPath }
 $script:stationId = if (Test-Path -LiteralPath $stationIdPath) { (Get-Content -LiteralPath $stationIdPath -Raw).Trim() } else { [guid]::NewGuid().ToString() }
 if ($script:stationId -notmatch '^[a-f0-9-]{32,36}$') { $script:stationId = [guid]::NewGuid().ToString() }
 if (-not (Test-Path -LiteralPath $stationIdPath)) { Set-Content -LiteralPath $stationIdPath -Value $script:stationId -Encoding ASCII }
@@ -386,10 +392,20 @@ $trayMenu = [System.Windows.Forms.ContextMenuStrip]::new()
 $openTray = $trayMenu.Items.Add('Abrir Yume Estação')
 $openTray.Add_Click({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
 $exitTray = $trayMenu.Items.Add('Encerrar estação')
-$exitTray.Add_Click({ $form.Close() })
 $tray.ContextMenuStrip = $trayMenu
 $tray.Add_DoubleClick({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
 $form.Add_Resize({ if ($form.WindowState -eq 'Minimized') { $form.Hide(); $tray.BalloonTipTitle = 'Yume Estação'; $tray.BalloonTipText = 'A impressão continua ativa na bandeja do Windows.'; $tray.ShowBalloonTip(2500) } })
+$script:exitRequested = $false
+$exitTray.Add_Click({ $script:exitRequested = $true; $form.Close() })
+$form.Add_FormClosing({
+  if (-not $script:exitRequested -and $_.CloseReason -ne [System.Windows.Forms.CloseReason]::WindowsShutDown) {
+    $_.Cancel = $true
+    $form.Hide()
+    $tray.BalloonTipTitle = 'Yume Estação continua ativa'
+    $tray.BalloonTipText = 'Os pedidos continuam sendo enviados à impressora. Para encerrar, use o ícone perto do relógio.'
+    $tray.ShowBalloonTip(4000)
+  }
+})
 [void]$form.ShowDialog()
 $timer.Stop()
 $countdownTimer.Stop()

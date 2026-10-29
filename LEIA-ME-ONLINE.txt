@@ -5,7 +5,8 @@ YUME ESTACAO ONLINE - WINDOWS
 3. Clique duas vezes em "Yume Estação.exe". O aplicativo abre diretamente, sem CMD e sem pedir o endereco do site.
 4. Entre com a senha do painel administrativo online.
 5. No painel online, em Impressao, escolha uma das impressoras detectadas neste Windows e salve. Para a Elgin i7 Plus, use papel de 80 mm.
-6. O aplicativo fica na bandeja do Windows, perto do relogio. Pode fechar a aba do site. Mantenha o computador ligado e o aplicativo em execucao durante o atendimento. Ele busca novas comandas a cada 5 segundos.
+6. Ao fechar a janela no X ou minimizar, o aplicativo continua ativo na bandeja do Windows, perto do relogio. Pode fechar a aba do site. Mantenha o computador ligado durante o atendimento. Ele busca novas comandas automaticamente.
+7. Para encerrar de verdade, clique com o botao direito no icone da Yume perto do relogio e escolha "Encerrar estacao". Se a estacao falhar, o aplicativo tenta reinicia-la e salva o diagnostico em %LOCALAPPDATA%\YumeEstacao\estacao.log.
 
 Pedidos liberados ficam pendentes no banco online ate esta estacao se conectar e enviar a comanda. Pedidos com pagamento online so entram na fila depois da confirmacao. O painel e a estacao mostram pedidos, pagamento, itens, situacao da cozinha e historico de impressao. Na estacao, "Testar impressao" e "Reimprimir pedido" usam a mesma fila do painel. A equipe marca manualmente saida para entrega ou retirada; entregas concluem automaticamente apos 3 minutos.
 

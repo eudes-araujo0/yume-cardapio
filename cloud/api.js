@@ -63,7 +63,7 @@ async function kitchenStatus(orderId){
   return rows.length?{status:rows[0].status,sentAt:rows[0].printed_at||''}:{status:'not_queued',sentAt:''};
 }
 const tableLink=(req,number,token)=>{
-  const origin=(process.env.PUBLIC_BASE_URL||process.env.PUBLIC_SITE_URL||'https://yume-cardapio.vercel.app').trim().replace(/\/$/,'');
+  const origin=(process.env.PUBLIC_BASE_URL||process.env.PUBLIC_SITE_URL||'https://www.yumeculinariaoriental.com.br').trim().replace(/\/$/,'');
   return `${origin}/cardapio?mesa=${number}&codigo=${encodeURIComponent(token)}`;
 };
 async function validTableCode(number,token){

@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 echo YUME ESTACAO ONLINE
 echo.
-set /p YUME_CLOUD_URL=Endereco HTTPS do site Yume (ex.: https://yume.vercel.app): 
+set /p YUME_CLOUD_URL=Endereco HTTPS do site Yume (ex.: https://www.yumeculinariaoriental.com.br):
 if not defined YUME_CLOUD_URL (
   echo Informe o endereco do site.
   pause
