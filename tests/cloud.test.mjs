@@ -131,7 +131,7 @@ assert.equal(response.result.order.cash_change_for,10000);
 response=await request('POST','/api/admin/prints/claim',{printerName:'Impressora teste 80 mm',width:'80'},cookie);
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal(response.result.job.order_id,id);
-assert.ok(response.result.receipt.lines.some(line=>line.text.includes(breakfast.name)));
+assert.ok(response.result.receipt.lines.filter(line=>line.style==='item').map(line=>line.text.replace(/\s*R\$.*$/,'').trim()).join(' ').includes(breakfast.name));
 assert.ok(response.result.receipt.lines.some(line=>line.text.includes('Troco para')));
 const jobId=response.result.job.id;
 response=await request('POST',`/api/admin/prints/${jobId}/complete`,{success:true},cookie);
@@ -176,7 +176,7 @@ assert.equal((await request('GET',`/api/orders/${delivery.id}?token=${delivery.t
 
 response=await request('GET','/download-app');
 assert.equal(response.status,302);
-assert.equal(response.head.Location,'/downloads/Yume-Estacao-Online.zip');
+assert.equal(response.head.Location,'/downloads/Yume-Estacao-Instalador.exe');
 
 // Cada QR Code identifica apenas a mesa correspondente e compartilha a conta ativa.
 const tableDashboard=(await request('GET','/api/admin/dashboard',undefined,cookie)).result;

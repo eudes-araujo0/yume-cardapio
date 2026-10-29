@@ -5,6 +5,7 @@ if ($script:cloudMode -and $env:YUME_CLOUD_URL -notmatch '^https://') { throw 'A
 if (-not $script:cloudMode) { & (Join-Path $appRoot 'start-yume.ps1') -NoBrowser | Out-Null }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Security
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $statePath = Join-Path $appRoot 'data\app-process.json'
@@ -23,6 +24,25 @@ $script:orders = @()
 $script:lastOrders = ''
 $settingsRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'YumeEstacao'
 if (-not (Test-Path -LiteralPath $settingsRoot)) { New-Item -ItemType Directory -Path $settingsRoot -Force | Out-Null }
+$script:credentialPath = Join-Path $settingsRoot 'acesso-protegido.dat'
+function Save-ProtectedAccess($secret) {
+  $plain = [Text.Encoding]::UTF8.GetBytes($secret)
+  try {
+    $encrypted = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    [IO.File]::WriteAllText($script:credentialPath, [Convert]::ToBase64String($encrypted))
+  } finally { [Array]::Clear($plain, 0, $plain.Length) }
+}
+function Read-ProtectedAccess {
+  if (-not (Test-Path -LiteralPath $script:credentialPath)) { return $null }
+  try {
+    $encrypted = [Convert]::FromBase64String([IO.File]::ReadAllText($script:credentialPath))
+    $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($encrypted, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try { return [Text.Encoding]::UTF8.GetString($plain) }
+    finally { [Array]::Clear($plain, 0, $plain.Length) }
+  } catch { return $null }
+}
+$script:storedPassword = Read-ProtectedAccess
+$script:nextAutoLogin = [datetime]::MinValue
 $script:stationSettingsPath = Join-Path $settingsRoot 'station-settings.json'
 $legacySettingsPath = Join-Path $appRoot 'station-settings.json'
 if (-not (Test-Path -LiteralPath $script:stationSettingsPath) -and (Test-Path -LiteralPath $legacySettingsPath)) { Copy-Item -LiteralPath $legacySettingsPath -Destination $script:stationSettingsPath }
@@ -94,6 +114,12 @@ $password.Size = [System.Drawing.Size]::new(180, 30)
 $password.UseSystemPasswordChar = $true
 $form.Controls.Add($password)
 $login = Button 'Entrar' 215 120 100
+$rememberAccess = [System.Windows.Forms.CheckBox]::new()
+$rememberAccess.Text = 'Conectar automaticamente neste Windows'
+$rememberAccess.Location = [System.Drawing.Point]::new(330, 123)
+$rememberAccess.Size = [System.Drawing.Size]::new(290, 26)
+$rememberAccess.Checked = $true
+$form.Controls.Add($rememberAccess)
 $openPanel = Button 'Abrir painel' 630 22 112
 $openMenu = Button 'Cardápio' 750 22 112
 
@@ -287,19 +313,43 @@ function Connect-Printer {
 $openPanel.Add_Click({ Start-Process "$script:base/admin" })
 $openMenu.Add_Click({ Start-Process "$script:base/cardapio" })
 $findPrinters.Add_Click({ Find-Printers })
+function Complete-Login($secret, [bool]$remember) {
+  $payload = @{ password = $secret } | ConvertTo-Json -Compress
+  Invoke-RestMethod -Uri "$script:base/api/admin/login" -Method Post -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
+  $script:authenticated = $true
+  $saveError = $false
+  if ($remember) {
+    try { Save-ProtectedAccess $secret; $script:storedPassword = $secret }
+    catch { $script:storedPassword = $null; $saveError = $true }
+  } else {
+    $script:storedPassword = $null
+    if (Test-Path -LiteralPath $script:credentialPath) { Remove-Item -LiteralPath $script:credentialPath -Force }
+  }
+  $password.Clear()
+  $status.Text = if ($saveError) { 'Conectado, mas não foi possível proteger o acesso automático neste Windows.' } else { 'Conectado ao painel.' }
+  Get-Orders
+  if ($script:cloudMode) { Sync-PrinterAgent }
+  elseif ($script:savedStation -and [string]$printers.SelectedItem -eq [string]$script:savedStation.printer) { Connect-Printer }
+  else { $status.Text = 'Selecione a impressora uma vez. Nas próximas aberturas, a conexão será automática.' }
+}
+function Try-AutoLogin {
+  if ($script:authenticated -or -not $script:storedPassword -or [datetime]::UtcNow -lt $script:nextAutoLogin) { return }
+  $script:nextAutoLogin = [datetime]::UtcNow.AddSeconds(30)
+  try { Complete-Login $script:storedPassword $true }
+  catch {
+    $httpStatus = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+    if ($httpStatus -eq 401) {
+      $script:storedPassword = $null
+      if (Test-Path -LiteralPath $script:credentialPath) { Remove-Item -LiteralPath $script:credentialPath -Force }
+      $form.Show(); $form.WindowState = 'Normal'
+      Show-Error 'A senha salva mudou. Entre novamente para manter a impressão ativa.'
+    } else { Show-Error 'Sem conexão com o site. A estação tentará novamente automaticamente.' }
+  }
+}
 $login.Add_Click({
-  try {
-    if (-not $password.Text) { Show-Error 'Digite a senha do painel.'; return }
-    $payload = @{ password = $password.Text } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Uri "$script:base/api/admin/login" -Method Post -Body $payload -ContentType 'application/json' -WebSession $script:session -TimeoutSec $script:requestTimeout | Out-Null
-    $script:authenticated = $true
-    $password.Clear()
-    $status.Text = 'Conectado ao painel.'
-    Get-Orders
-    if ($script:cloudMode) { Sync-PrinterAgent }
-    elseif ($script:savedStation -and [string]$printers.SelectedItem -eq [string]$script:savedStation.printer) { Connect-Printer }
-    else { $status.Text = 'Selecione a impressora uma vez. Nas próximas aberturas, bastará sua senha.' }
-  } catch { Show-Error 'Senha inválida ou servidor indisponível.' }
+  if (-not $password.Text) { Show-Error 'Digite a senha do painel.'; return }
+  try { Complete-Login $password.Text $rememberAccess.Checked }
+  catch { Show-Error 'Senha inválida ou servidor indisponível.' }
 })
 $connect.Add_Click({ Connect-Printer })
 $orderList.Add_SelectedIndexChanged({
@@ -367,7 +417,7 @@ $testPrint.Add_Click({
 })
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 5000
-$timer.Add_Tick({ Sync-PrinterAgent; Get-Orders; Process-CloudPrint })
+$timer.Add_Tick({ Try-AutoLogin; Sync-PrinterAgent; Get-Orders; Process-CloudPrint })
 $timer.Start()
 $countdownTimer = [System.Windows.Forms.Timer]::new()
 $countdownTimer.Interval = 1000
@@ -406,7 +456,11 @@ $form.Add_FormClosing({
     $tray.ShowBalloonTip(4000)
   }
 })
-[void]$form.ShowDialog()
+$form.Add_Shown({
+  if ($env:YUME_AUTOSTART -eq '1' -and $script:storedPassword) { $form.Hide() }
+  Try-AutoLogin
+})
+[System.Windows.Forms.Application]::Run($form)
 $timer.Stop()
 $countdownTimer.Stop()
 $tray.Visible = $false
@@ -414,3 +468,4 @@ $tray.Dispose()
 if ($profile.Image) { $profile.Image.Dispose() }
 $form.Dispose()
 if ($script:ownsAppIcon) { $script:appIcon.Dispose() }
+exit 10

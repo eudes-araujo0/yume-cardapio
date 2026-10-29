@@ -4,11 +4,28 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw 'Compilador .NET Framework do Windows não encontrado.' }
 
 $temporaryExe = Join-Path ([IO.Path]::GetTempPath()) ("YumeEstacao-" + [guid]::NewGuid().ToString('N') + '.exe')
+$temporaryInstaller = Join-Path ([IO.Path]::GetTempPath()) ("YumeInstalador-" + [guid]::NewGuid().ToString('N') + '.exe')
+$outputInstaller = Join-Path $root 'public\downloads\Yume-Estacao-Instalador.exe'
 $outputZip = Join-Path $root 'public\downloads\Yume-Estacao-Online.zip'
 $temporaryZip = "$outputZip.new"
 try {
   & $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/win32icon:$(Join-Path $root 'public\favicon.ico')" "/out:$temporaryExe" (Join-Path $root 'YumeEstacaoLauncher.cs')
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryExe)) { throw 'Não foi possível compilar o aplicativo.' }
+
+  $installerArgs = @(
+    '/nologo', '/target:winexe', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:Microsoft.CSharp.dll',
+    "/win32icon:$(Join-Path $root 'public\favicon.ico')", "/out:$temporaryInstaller",
+    "/resource:$temporaryExe,YumePayload.Launcher",
+    "/resource:$(Join-Path $root 'station.ps1'),YumePayload.Station",
+    "/resource:$(Join-Path $root 'print-job.ps1'),YumePayload.Printer",
+    "/resource:$(Join-Path $root 'public\favicon.ico'),YumePayload.Icon",
+    "/resource:$(Join-Path $root 'public\assets\logo-horizontal.png'),YumePayload.LogoHorizontal",
+    "/resource:$(Join-Path $root 'public\assets\logo-perfil.png'),YumePayload.LogoPerfil",
+    (Join-Path $root 'YumeEstacaoInstaller.cs')
+  )
+  & $compiler @installerArgs
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryInstaller)) { throw 'Não foi possível compilar o instalador.' }
+  Move-Item -LiteralPath $temporaryInstaller -Destination $outputInstaller -Force
 
   Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -30,7 +47,9 @@ try {
   } finally { $archive.Dispose() }
   Move-Item -LiteralPath $temporaryZip -Destination $outputZip -Force
   Write-Output "Pacote atualizado: $outputZip"
+  Write-Output "Instalador atualizado: $outputInstaller"
 } finally {
   if (Test-Path -LiteralPath $temporaryExe) { Remove-Item -LiteralPath $temporaryExe -Force }
+  if (Test-Path -LiteralPath $temporaryInstaller) { Remove-Item -LiteralPath $temporaryInstaller -Force }
   if (Test-Path -LiteralPath $temporaryZip) { Remove-Item -LiteralPath $temporaryZip -Force }
 }

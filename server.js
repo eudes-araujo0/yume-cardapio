@@ -17,7 +17,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
 const dataDir = path.join(root, 'data');
 const receiptDir = path.join(dataDir, 'receipts');
-const appZip = path.join(root, 'downloads', 'Yume-Estacao-Windows.zip');
+const appInstaller = path.join(publicDir, 'downloads', 'Yume-Estacao-Instalador.exe');
 fs.mkdirSync(receiptDir, { recursive: true });
 const db = new DatabaseSync(path.join(dataDir, 'yume.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL;
@@ -460,8 +460,8 @@ async function handle(req,res){
   }
   if(req.method==='GET'&&p==='/pagamento-demo')return serveFile(res,'payment-demo.html');
   if(req.method==='GET'&&p==='/download-app'){
-    try { const stat=fs.statSync(appZip);res.writeHead(200,{'Content-Type':'application/zip','Content-Length':stat.size,'Content-Disposition':'attachment; filename="Yume-Estacao-Windows.zip"','Cache-Control':'no-store'});return fs.createReadStream(appZip).pipe(res); }
-    catch { return fail(res,404,'Aplicativo ainda não empacotado.'); }
+    try { const stat=fs.statSync(appInstaller);res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':stat.size,'Content-Disposition':'attachment; filename="Yume-Estacao-Instalador.exe"','Cache-Control':'no-store'});return fs.createReadStream(appInstaller).pipe(res); }
+    catch { return fail(res,404,'Instalador ainda não empacotado.'); }
   }
   if(req.method==='GET'&&(p==='/cardapio-02'||p==='/cardapio-02/')){res.writeHead(302,{Location:`/cardapio${url.search}`});return res.end();}
   if(req.method==='GET'&&p==='/admin.html'){res.writeHead(302,{Location:'/admin','Cache-Control':'no-store'});return res.end();}

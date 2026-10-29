@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/usb-receipt.test.mjs && node tests/cloud.test.mjs && node tests/owner-email.test.mjs && node tests/payment-return.test.mjs"
+    "test": "node tests/receipt-layout.test.mjs && node tests/usb-receipt.test.mjs && node tests/cloud.test.mjs && node tests/owner-email.test.mjs && node tests/payment-return.test.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",

@@ -68,7 +68,7 @@ try {
     $contentStarted = $false
     foreach ($line in $lines) {
       if ($logo -and -not $contentStarted) {
-        if ([string]$line.text -ne 'COMANDA DE PRODUÇÃO') { continue }
+        if ([string]$line.text -notin @('COMANDA DE PRODUÇÃO', 'CONTA DE CONSUMO · NÃO FISCAL')) { continue }
         $contentStarted = $true
       }
       $style = [string]$line.style

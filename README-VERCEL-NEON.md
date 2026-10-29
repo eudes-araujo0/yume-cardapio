@@ -33,4 +33,4 @@ As tabelas PostgreSQL guardam produtos, configurações, cupons, feriados editad
 
 Antes do deploy, `node tests/cloud.test.mjs` testa as consultas e rotas com um PostgreSQL embutido, sem alterar a Neon. A conexão com a Neon e a impressão física precisam ser conferidas no ambiente real após configurar as credenciais.
 
-O aplicativo online fica em `public/downloads/Yume-Estacao-Online.zip`. Se preferir hospedar outro ZIP, defina `APP_DOWNLOAD_URL` com URL HTTPS. A versão local completa, com runtime Node, permanece em `downloads/Yume-Estacao-Windows.zip`.
+O instalador Windows fica em `public/downloads/Yume-Estacao-Instalador.exe` e é entregue por `/download-app`. Ele instala para o usuário atual, registra início automático no Windows e mantém a estação na bandeja. O ZIP portátil permanece em `public/downloads/Yume-Estacao-Online.zip` como alternativa manual. A versão local completa, com runtime Node, permanece em `downloads/Yume-Estacao-Windows.zip`.

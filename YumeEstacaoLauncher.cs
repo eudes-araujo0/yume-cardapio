@@ -19,7 +19,7 @@ internal static class YumeEstacaoLauncher
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         bool firstInstance;
         using (var mutex = new Mutex(true, @"Local\YumeEstacaoOnline", out firstInstance))
@@ -34,7 +34,7 @@ internal static class YumeEstacaoLauncher
             string station = Path.Combine(folder, "station.ps1");
             if (!File.Exists(station))
             {
-                MessageBox.Show("O arquivo station.ps1 não foi encontrado. Extraia todo o ZIP antes de abrir o aplicativo.", "Yume Estação", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Os arquivos da Yume Estação não foram encontrados. Instale novamente o aplicativo.", "Yume Estação", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -55,6 +55,8 @@ internal static class YumeEstacaoLauncher
                     start.RedirectStandardOutput = true;
                     start.WorkingDirectory = folder;
                     start.EnvironmentVariables["YUME_CLOUD_URL"] = "https://www.yumeculinariaoriental.com.br";
+                    if (Array.Exists(args, arg => string.Equals(arg, "/autostart", StringComparison.OrdinalIgnoreCase)))
+                        start.EnvironmentVariables["YUME_AUTOSTART"] = "1";
 
                     using (var process = new Process())
                     {
@@ -65,7 +67,7 @@ internal static class YumeEstacaoLauncher
                         process.BeginErrorReadLine();
                         process.BeginOutputReadLine();
                         process.WaitForExit();
-                        if (process.ExitCode == 0) return; // Encerramento pelo menu da bandeja.
+                        if (process.ExitCode == 10) return; // Encerramento pelo menu da bandeja.
                         Log(logPath, "Estação encerrada inesperadamente com código " + process.ExitCode + ". Tentativa " + attempt + "/3.");
                     }
                 }

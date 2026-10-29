@@ -602,9 +602,7 @@ export default async function handleCloudApi(req,res){
       return res.status(200).send(loggedIn(req)?adminPage:adminLoginPage);
     }
     if(path==='/download-app'||path==='/api/download-app'){
-      const destination=process.env.APP_DOWNLOAD_URL||'/downloads/Yume-Estacao-Online.zip';
-      if(!destination.startsWith('/')&&!/^https:\/\//.test(destination))return fail(res,500,'APP_DOWNLOAD_URL deve ser HTTPS ou um caminho interno.');
-      res.writeHead(302,{Location:destination,'Cache-Control':'no-store'});return res.end();
+      res.writeHead(302,{Location:'/downloads/Yume-Estacao-Instalador.exe','Cache-Control':'no-store'});return res.end();
     }
     if(!path.startsWith('/api/'))return fail(res,404,'Rota não encontrada.');
     await ensureDatabase();
