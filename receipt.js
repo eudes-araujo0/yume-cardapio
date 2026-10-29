@@ -27,8 +27,14 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   const field = (label, value) => wrap(`${label}: ${normalized(value) || '—'}`, columns).forEach(x => add(x));
   const amount = (label, value, style = 'body') => {
     const price = money(value);
-    const lineColumns = style === 'item' && width === 80 ? columns - 4 : columns;
-    const available = lineColumns - price.length - 1;
+    const lineColumns = width === 80 ? columns - 5 : columns;
+    const gap = style === 'item' ? 4 : 1;
+    const available = lineColumns - price.length - gap;
+    if (style === 'item' && normalized(label).length > available) {
+      wrap(label, lineColumns).forEach(x => add(x, style));
+      add(price.padStart(lineColumns), style);
+      return;
+    }
     const chunks = wrap(label, available);
     chunks.slice(0, -1).forEach(x => add(x, style));
     add(chunks.at(-1).padEnd(lineColumns - price.length) + price, style);
@@ -97,8 +103,15 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
   const rule = () => add('-'.repeat(columns), 'rule');
   const amount = (label, value, style = 'body') => {
     const price = money(value);
-    const lineColumns = style === 'item' && width === 80 ? columns - 4 : columns;
-    const parts = wrap(label, lineColumns - price.length - 1);
+    const lineColumns = width === 80 ? columns - 5 : columns;
+    const gap = style === 'item' ? 4 : 1;
+    const available = lineColumns - price.length - gap;
+    if (style === 'item' && normalized(label).length > available) {
+      wrap(label, lineColumns).forEach(part => add(part, style));
+      add(price.padStart(lineColumns), style);
+      return;
+    }
+    const parts = wrap(label, available);
     parts.slice(0, -1).forEach(part => add(part, style));
     add(parts.at(-1).padEnd(lineColumns - price.length) + price, style);
   };
