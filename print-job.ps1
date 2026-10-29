@@ -40,7 +40,7 @@ try {
     rule = [System.Drawing.Font]::new('Consolas', [single]$monoSize)
     detail = [System.Drawing.Font]::new('Consolas', [single]$monoSize)
     note = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)
-    item = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)
+    item = [System.Drawing.Font]::new('Consolas', [single]$amountSize, [System.Drawing.FontStyle]::Bold)
     tag = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)
     subtitle = [System.Drawing.Font]::new('Consolas', [single]($monoSize - 0.5))
     section = [System.Drawing.Font]::new('Consolas', [single]$monoSize, [System.Drawing.FontStyle]::Bold)

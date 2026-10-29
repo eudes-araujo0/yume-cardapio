@@ -27,10 +27,11 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   const field = (label, value) => wrap(`${label}: ${normalized(value) || '—'}`, columns).forEach(x => add(x));
   const amount = (label, value, style = 'body') => {
     const price = money(value);
-    const available = columns - price.length - 1;
+    const lineColumns = style === 'item' && width === 80 ? columns - 2 : columns;
+    const available = lineColumns - price.length - 1;
     const chunks = wrap(label, available);
     chunks.slice(0, -1).forEach(x => add(x, style));
-    add(chunks.at(-1).padEnd(columns - price.length) + price, style);
+    add(chunks.at(-1).padEnd(lineColumns - price.length) + price, style);
   };
 
   add('YUME', 'brand');
@@ -96,9 +97,10 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
   const rule = () => add('-'.repeat(columns), 'rule');
   const amount = (label, value, style = 'body') => {
     const price = money(value);
-    const parts = wrap(label, columns - price.length - 1);
+    const lineColumns = style === 'item' && width === 80 ? columns - 2 : columns;
+    const parts = wrap(label, lineColumns - price.length - 1);
     parts.slice(0, -1).forEach(part => add(part, style));
-    add(parts.at(-1).padEnd(columns - price.length) + price, style);
+    add(parts.at(-1).padEnd(lineColumns - price.length) + price, style);
   };
   const valid = orders.filter(order => order.status !== 'cancelled');
   const total = valid.reduce((sum, order) => sum + Number(order.total || 0), 0);
