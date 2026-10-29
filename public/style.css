@@ -38,7 +38,7 @@
 
 /* A página pública aparece somente depois de receber o turno atual do servidor. */
 .site-body:not(.theme-ready) main,.site-body:not(.theme-ready) .announcement,.site-body:not(.theme-ready) .site-footer{visibility:hidden}
-.site-body:not(.theme-ready)::before{content:'Preparando o cardápio Yume…';position:fixed;inset:0;z-index:25;display:grid;place-items:center;background:#1b211d;color:#f5f2e9;font-family:var(--serif);font-size:clamp(22px,5vw,36px);text-align:center;padding:24px}
+.site-body:not(.theme-ready)::before{content:'';position:fixed;inset:0;z-index:25;background:#1b211d url('/assets/logo-perfil.png') center/96px no-repeat}
 .morning-theme{--accent:#aa592f;--accent2:#dc9868;--gold:#d8ad70}
 .morning-theme .announcement{background:#a45b32}
 .dinner-theme .announcement{background:#884333}

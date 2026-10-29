@@ -7,6 +7,7 @@ import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
+import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
 const adminLoginPage=readFileSync(new URL('../public/admin-login.html',import.meta.url),'utf8');
@@ -105,7 +106,7 @@ async function finalizeDueDeliveries(){
   const rows=await query("UPDATE orders SET status='delivered',updated_at=$1 WHERE status='on_the_way' AND fulfillment='delivery' AND dispatched_at<>'' AND dispatched_at<=$2 RETURNING id",[stamp,new Date(Date.now()-180000).toISOString()]);
   for(const row of rows)await event(row.id,'auto_delivered','Entrega concluída automaticamente após 3 minutos.');
 }
-async function markPaymentPaid(order,transactionNsu,slug){
+async function markPaymentPaid(order,transactionNsu,slug,receiptUrl=''){
   const stamp=now();
   const rows=await query(`WITH updated AS (
     UPDATE orders SET payment_status='paid',status='preparing',transaction_nsu=$1,payment_slug=$2,updated_at=$3
@@ -117,6 +118,19 @@ async function markPaymentPaid(order,transactionNsu,slug){
     INSERT INTO events(order_id,event,detail,created_at)
     SELECT id,'payment_paid','Pagamento InfinitePay confirmado.',$3 FROM updated RETURNING id
   ) SELECT id FROM updated`,[transactionNsu,slug,stamp,order.id]);
+  try{
+    const paid=(await query('SELECT * FROM orders WHERE id=$1 AND payment_status=$2',[order.id,'paid']))[0];
+    if(paid){
+      await queueOnlinePaymentEmail(paid);
+      await sendOwnerEmail(`online-paid-${paid.id}`);
+      const safeReceipt=validInfinitePayReceiptUrl(receiptUrl);
+      if(safeReceipt){
+        await query("UPDATE orders SET payment_receipt_url=$1 WHERE id=$2 AND payment_receipt_url=''",[safeReceipt,paid.id]);
+        await queueInfinitePayReceiptEmail(paid,safeReceipt);
+        await sendOwnerEmail(`online-receipt-${paid.id}`);
+      }
+    }
+  }catch(error){console.error('Yume notification queue:',error);}
   return rows.length>0;
 }
 function exportCsv(orders){
@@ -266,14 +280,14 @@ async function publicRoutes(req,res,path,url){
   if(req.method==='POST'&&path==='/api/payments/verify'){
     const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];
     if(!order||order.token!==input.token||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
-    try{const result=await verifyInfinitePay(order,clean(input.transaction_nsu),clean(input.slug),(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,clean(input.transaction_nsu),clean(input.slug));return send(res,200,{paid:result.paid});}
+    try{const result=await verifyInfinitePay(order,clean(input.transaction_nsu),clean(input.slug),(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,clean(input.transaction_nsu),clean(input.slug),clean(input.receipt_url));return send(res,200,{paid:result.paid});}
     catch{return fail(res,502,'Não foi possível verificar o pagamento agora.');}
   }
   if(req.method==='POST'&&path==='/api/payments/infinitepay/webhook'){
     const input=await body(req),nsu=clean(input.order_nsu||input.data?.order_nsu),transaction=clean(input.transaction_nsu||input.data?.transaction_nsu),slug=clean(input.slug||input.invoice_slug||input.data?.slug||input.data?.invoice_slug);
     const order=(await query('SELECT * FROM orders WHERE payment_nsu=$1',[nsu]))[0];
     if(!order||order.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');
-    try{const result=await verifyInfinitePay(order,transaction,slug,(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,transaction,slug);return send(res,200,{ok:true});}
+    try{const result=await verifyInfinitePay(order,transaction,slug,(await settings()).infinitePayHandle);if(result.paid)await markPaymentPaid(order,transaction,slug,clean(input.receipt_url||input.data?.receipt_url));return send(res,200,{ok:true});}
     catch{return fail(res,400,'Pagamento não verificado.');}
   }
   return null;
@@ -296,6 +310,11 @@ async function adminRoutes(req,res,path,url){
   if(!path.startsWith('/api/admin/'))return null;
   if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
   if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
+  if(req.method==='POST'&&path==='/api/admin/email/test'){
+    if(!process.env.RESEND_API_KEY)return fail(res,409,'Cadastre RESEND_API_KEY na Vercel antes de testar.');
+    const key=await queueTestOwnerEmail();
+    return await sendOwnerEmail(key)?send(res,200,{ok:true}):fail(res,502,'O teste ficou pendente na fila de e-mails. Confira a chave e o domínio Resend.');
+  }
   if(req.method==='POST'&&path==='/api/admin/images'){
     let photo;try{photo=parseProductImage((await body(req)).dataUrl);}catch(error){return fail(res,400,error.message);}
     const id=randomBytes(16).toString('hex');
@@ -347,8 +366,11 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='POST'&&tablePay){
     const input=await body(req),method=clean(input.method);
     if(!['Dinheiro','Pix','Cartão'].includes(method))return fail(res,400,'Escolha Dinheiro, Pix ou Cartão.');
-    const rows=await query("UPDATE table_sessions SET status='paid',paid_at=$1,payment_method=$2 WHERE id=$3 AND status='billing' RETURNING id",[now(),method,Number(tablePay[1])]);
-    return rows.length?send(res,200,{ok:true}):fail(res,409,'Feche a conta antes de registrar o pagamento.');
+    const rows=await query("UPDATE table_sessions SET status='paid',paid_at=$1,payment_method=$2 WHERE id=$3 AND status='billing' RETURNING *",[now(),method,Number(tablePay[1])]);
+    if(!rows.length)return fail(res,409,'Feche a conta antes de registrar o pagamento.');
+    try{await queueTablePaymentEmail(rows[0],await sessionOrders(rows[0].id));await sendOwnerEmail(`table-paid-${rows[0].id}`);}
+    catch(error){console.error('Yume table email:',error);}
+    return send(res,200,{ok:true});
   }
   const tableReprint=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/reprint$/);
   if(req.method==='POST'&&tableReprint){
@@ -358,17 +380,19 @@ async function adminRoutes(req,res,path,url){
     return send(res,201,{jobId:rows[0].id});
   }
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
+    await retryOwnerEmails(1);
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
-    const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows]=await Promise.all([
+    const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows,emailSummary]=await Promise.all([
       latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
-      query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory()
+      query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory(),
+      query("SELECT status,COUNT(*)::integer AS count FROM owner_notifications GROUP BY status")
     ]);
     const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
     const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
     return send(res,200,{orders,products:catalogOut(products),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
-      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle)},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
+      payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'yumecontroledevendas@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
       period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
   }

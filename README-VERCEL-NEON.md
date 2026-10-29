@@ -15,6 +15,12 @@ Sem uma estação conectada, os pedidos liberados permanecem **Aguardando impres
 
 A InfiniteTag `eudes-junior12` é editável em **Painel > Pagamentos**. Para ativar o checkout online, habilite Checkout Integrado na conta InfinitePay e cadastre `INFINITEPAY_API_KEY` nas variáveis de produção da Vercel. A chave nunca é enviada ao navegador nem salva no painel. Até lá, o cliente só pode escolher dinheiro na entrega ou retirada. O webhook público fica em `/api/payments/infinitepay/webhook`; confirmação verificada inicia preparo e envia a comanda. Para dinheiro, o preparo e a impressão começam na criação do pedido, e o valor de troco informado aparece na comanda.
 
+## Avisos por e-mail
+
+Na conta Resend que já possui `yumeculinariaoriental.com.br` verificado, crie uma API Key com permissão de envio. Cadastre `RESEND_API_KEY` nas variáveis de **produção** da Vercel, sem enviá-la por chat ou colocá-la no repositório. `YUME_OWNER_EMAIL` define o destinatário (padrão: `yumecontroledevendas@gmail.com`) e `RESEND_FROM_EMAIL` define o remetente (padrão: `Yume <pedidos@yumeculinariaoriental.com.br>`). Após alterar variáveis, faça um novo deploy.
+
+O servidor registra avisos em uma fila persistente e tenta novamente quando o painel é consultado. Uma venda online gera e-mail somente depois da confirmação via InfinitePay; se a operadora fornecer o `receipt_url` após o retorno, um segundo e-mail envia o link do comprovante. O pagamento registrado pelo atendente ao fechar uma mesa também gera o resumo da conta. Pagamentos em dinheiro na entrega ainda não possuem confirmação de recebimento no sistema e não são descritos como venda paga. Os resumos e comandas não são notas fiscais.
+
 As fotos enviadas em **Painel > Cardápio** são reduzidas no navegador (até 600 KB por imagem) e guardadas na tabela `product_images` da Neon. O produto armazena apenas URLs `/api/images/<id>`; cada produto aceita até cinco fotos. A mesma rota e tabela funcionam no SQLite do localhost. Desativar oculta o produto do cardápio sem apagar seu cadastro; excluir remove o cadastro, preservando os itens já registrados nos pedidos antigos.
 
 ## Horários
