@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import QRCode from 'qrcode';
 import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
+import { orderWindowStart,splitOrdersByLocalDay } from '../order-history.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
@@ -97,11 +98,16 @@ async function tableHistory(){
     FROM table_sessions s LEFT JOIN orders o ON o.table_session_id=s.id
     WHERE s.status='paid' GROUP BY s.id ORDER BY s.id DESC LIMIT 30`);
 }
-async function latestOrders(){
-  const rows=await query('SELECT * FROM orders ORDER BY id DESC LIMIT 100');
-  const jobs=await query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' ORDER BY order_id,id DESC");
+async function dashboardOrderGroups(today){
+  const [latest,window,jobs]=await Promise.all([
+    query('SELECT * FROM orders ORDER BY id DESC LIMIT 100'),
+    query('SELECT * FROM orders WHERE created_at >= $1 ORDER BY id DESC',[orderWindowStart(today)]),
+    query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' ORDER BY order_id,id DESC")
+  ]);
   const byOrder=new Map(jobs.map(job=>[job.order_id,{status:job.status,sentAt:job.printed_at||''}]));
-  return rows.map(row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}}));
+  const present=row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}});
+  const groups=splitOrdersByLocalDay(window.map(present),today);
+  return {orders:latest.map(present),todayFinancialOrders:groups.todayOrders,todayOrders:groups.todayOrders.filter(order=>!order.panel_hidden_at),archiveOrders:groups.archiveOrders.filter(order=>!order.panel_hidden_at)};
 }
 async function finalizeDueDeliveries(){
   const stamp=now();
@@ -472,19 +478,20 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
     await retryOwnerEmails(1);
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
-    const [orders,products,current,specialDates,coupons,jobs,tables,tableHistoryRows,emailSummary,checkoutErrors]=await Promise.all([
-      latestOrders(),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
+    const today=localStamp().date;
+    const [orderGroups,products,current,specialDates,coupons,jobs,tables,tableHistoryRows,emailSummary,checkoutErrors]=await Promise.all([
+      dashboardOrderGroups(today),query('SELECT * FROM products ORDER BY active DESC,period,category,id'),settings(),dates(),
       query('SELECT * FROM coupons ORDER BY code'),query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80'),tableDashboard(req),tableHistory(),
       query("SELECT status,COUNT(*)::integer AS count FROM owner_notifications GROUP BY status"),
       query("SELECT e.order_id,e.detail,e.created_at FROM events e JOIN orders o ON o.id=e.order_id WHERE e.event='payment_error' AND o.payment_status='pending' AND COALESCE(o.payment_url,'')='' ORDER BY e.id DESC LIMIT 1")
     ]);
-    const today=localStamp().date,todayOrders=orders.filter(order=>localStamp(new Date(order.created_at)).date===today);
-    const accepted=todayOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
+    const {orders,todayOrders,archiveOrders,todayFinancialOrders}=orderGroups;
+    const accepted=todayFinancialOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0),shift=serviceAt(new Date(),current,specialDates);
-    return send(res,200,{orders,products:catalogOut(products),settings:current,specialDates,
+    return send(res,200,{orders,todayOrders,archiveOrders,products:catalogOut(products),settings:current,specialDates,
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
       payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),lastCheckoutError:checkoutErrors[0]||null,ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
-      metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:orders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
+      metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
       period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
   }
   if(req.method==='GET'&&path==='/api/admin/calendar'){
@@ -503,6 +510,14 @@ async function adminRoutes(req,res,path,url){
     const date=url.searchParams.get('date');
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return fail(res,400,'Data inválida.');
     await query('DELETE FROM special_dates WHERE date=$1',[date]);return send(res,200,{ok:true});
+  }
+  const hideOrderPath=path.match(/^\/api\/admin\/orders\/(\d+)$/);
+  if(req.method==='DELETE'&&hideOrderPath){
+    const id=Number(hideOrderPath[1]),stamp=now();
+    const hidden=await query("UPDATE orders SET panel_hidden_at=$1 WHERE id=$2 AND COALESCE(panel_hidden_at,'')='' RETURNING id",[stamp,id]);
+    if(!hidden.length)return fail(res,404,'Pedido não encontrado nas listas.');
+    await event(id,'panel_hidden','Pedido removido das listas administrativas; registro financeiro preservado.');
+    return send(res,200,{ok:true,id});
   }
   const statusPath=path.match(/^\/api\/admin\/orders\/(\d+)\/status$/);
   if(req.method==='PATCH'&&statusPath){

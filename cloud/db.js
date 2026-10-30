@@ -48,6 +48,7 @@ export const schema=[
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_change_for INTEGER DEFAULT 0`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_change_due INTEGER DEFAULT 0`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispatched_at TEXT DEFAULT ''`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS panel_hidden_at TEXT DEFAULT ''`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_number INTEGER`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_session_id INTEGER`,
   `CREATE TABLE IF NOT EXISTS print_jobs (
