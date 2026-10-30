@@ -7,7 +7,7 @@ import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
-import { prepareTableItem,removeTableItem } from '../table-operations.js';
+import { prepareTableItem,removeTableItem,tableRemovalHistory } from '../table-operations.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -365,7 +365,12 @@ async function adminRoutes(req,res,path,url){
     const number=Number(tableDetail[1]);
     if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
     const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing') ORDER BY id DESC LIMIT 1",[number]))[0]||null;
-    const orders=session?(await sessionOrders(session.id)).filter(order=>order.status!=='cancelled'):[];
+    const [sessionItems,removalEvents]=session?await Promise.all([
+      sessionOrders(session.id),
+      query("SELECT e.order_id,e.detail,e.created_at FROM events e JOIN orders o ON o.id=e.order_id WHERE o.table_session_id=$1 AND e.event='table_item_removed' ORDER BY e.id",[session.id])
+    ]):[[],[]];
+    const removed=tableRemovalHistory(removalEvents);
+    const orders=sessionItems.filter(order=>order.status!=='cancelled'||removed.has(Number(order.id))).map(order=>({...order,removedItems:removed.get(Number(order.id))||[]}));
     return send(res,200,{number,session,orders,total:orders.filter(order=>order.status!=='cancelled').reduce((sum,order)=>sum+Number(order.total),0)});
   }
   const tableAdd=path.match(/^\/api\/admin\/tables\/(\d+)\/items$/);

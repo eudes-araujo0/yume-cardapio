@@ -12,7 +12,7 @@ import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from './product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from './combos.js';
-import { prepareTableItem,removeTableItem } from './table-operations.js';
+import { prepareTableItem,removeTableItem,tableRemovalHistory } from './table-operations.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -352,7 +352,7 @@ async function handle(req,res){
     const tableBillPath=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/bill$/);
     if(req.method==='GET'&&tableBillPath){const session=db.prepare('SELECT * FROM table_sessions WHERE id=?').get(Number(tableBillPath[1]));return session?json(res,200,tableBill(session,url.searchParams.get('width')||allSettings().receiptWidth)):fail(res,404,'Conta da mesa não encontrada.');}
     const tableDetail=p.match(/^\/api\/admin\/tables\/(\d+)\/detail$/);
-    if(req.method==='GET'&&tableDetail){const number=Number(tableDetail[1]);if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');const session=db.prepare("SELECT * FROM table_sessions WHERE table_number=? AND status IN ('open','billing') ORDER BY id DESC LIMIT 1").get(number)||null;const orders=session?tableOrders(session.id).filter(order=>order.status!=='cancelled'):[];return json(res,200,{number,session,orders,total:orders.reduce((sum,order)=>sum+order.total,0)});}
+    if(req.method==='GET'&&tableDetail){const number=Number(tableDetail[1]);if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');const session=db.prepare("SELECT * FROM table_sessions WHERE table_number=? AND status IN ('open','billing') ORDER BY id DESC LIMIT 1").get(number)||null;const removed=session?tableRemovalHistory(db.prepare("SELECT e.order_id,e.detail,e.created_at FROM events e JOIN orders o ON o.id=e.order_id WHERE o.table_session_id=? AND e.event='table_item_removed' ORDER BY e.id").all(session.id)):new Map();const orders=session?tableOrders(session.id).filter(order=>order.status!=='cancelled'||removed.has(order.id)).map(order=>({...order,removedItems:removed.get(order.id)||[]})):[];return json(res,200,{number,session,orders,total:orders.filter(order=>order.status!=='cancelled').reduce((sum,order)=>sum+order.total,0)});}
     const tableAdd=p.match(/^\/api\/admin\/tables\/(\d+)\/items$/);
     if(req.method==='POST'&&tableAdd){
       const number=Number(tableAdd[1]),input=await body(req),shift=currentService();if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');if(!shift.acceptingOrders)return fail(res,409,'Pedidos indisponíveis neste horário. Ajuste o turno em Horários se necessário.');if(typeof input.print!=='boolean')return fail(res,400,'Escolha se deseja imprimir este lançamento.');

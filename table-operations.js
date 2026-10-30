@@ -32,3 +32,16 @@ export function removeTableItem(order, index, qty) {
   const subtotal = next.reduce((sum,item) => sum + Number(item.lineTotal),0);
   return {items:next,removed,subtotal,total:subtotal-Number(order.discount||0)+Number(order.delivery_fee||0),status:next.length?order.status:'cancelled'};
 }
+
+export function tableRemovalHistory(events) {
+  const byOrder = new Map();
+  for (const event of events) {
+    try {
+      const item = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
+      if (!item || !Number.isInteger(Number(item.qty)) || Number(item.qty) < 1 || !item.name) continue;
+      if (!byOrder.has(Number(event.order_id))) byOrder.set(Number(event.order_id), []);
+      byOrder.get(Number(event.order_id)).push({name:String(item.name),qty:Number(item.qty),lineTotal:Number(item.lineTotal)||0,removedAt:event.created_at});
+    } catch { /* Ignore malformed legacy audit entries. */ }
+  }
+  return byOrder;
+}
