@@ -7,7 +7,8 @@ import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
-import { prepareTableItem,removeTableItem,tableRemovalHistory } from '../table-operations.js';
+import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
+import { TABLE_COUNT } from '../table-config.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -150,7 +151,7 @@ async function publicRoutes(req,res,path,url){
   const tablePath=path.match(/^\/api\/tables\/(\d+)$/);
   if(req.method==='GET'&&tablePath){
     const number=Number(tablePath[1]),token=clean(url.searchParams.get('codigo'));
-    if(number<1||number>10||!token)return fail(res,404,'QR Code da mesa não encontrado.');
+    if(number<1||number>TABLE_COUNT||!token)return fail(res,404,'QR Code da mesa não encontrado.');
     if(!await validTableCode(number,token))return fail(res,404,'QR Code da mesa não encontrado.');
     const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing') ORDER BY id DESC LIMIT 1",[number]))[0]||null;
     const orders=session?await sessionOrders(session.id):[];
@@ -175,7 +176,7 @@ async function publicRoutes(req,res,path,url){
     const tableMode=fulfillment==='table',tableNumber=Number(input.tableNumber),tableCode=clean(input.tableCode);
     if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');
     if(tableMode){
-      if(!Number.isInteger(tableNumber)||tableNumber<1||tableNumber>10||!tableCode)return fail(res,400,'Mesa inválida. Leia o QR Code novamente.');
+      if(!Number.isInteger(tableNumber)||tableNumber<1||tableNumber>TABLE_COUNT||!tableCode)return fail(res,400,'Mesa inválida. Leia o QR Code novamente.');
       if(!await validTableCode(tableNumber,tableCode))return fail(res,403,'QR Code da mesa inválido.');
     }
     if(payment==='InfinitePay'&&!infinitePayReady(current.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
@@ -333,7 +334,7 @@ async function adminRoutes(req,res,path,url){
   }
   if(req.method==='POST'&&path==='/api/admin/tables/aliases'){
     const input=await body(req),codes=input.codes;
-    if(!Array.isArray(codes)||codes.length<1||codes.length>10||new Set(codes.map(code=>Number(code.number))).size!==codes.length||codes.some(code=>!Number.isInteger(Number(code.number))||Number(code.number)<1||Number(code.number)>10||!(/^[a-f0-9]{48}$/).test(code.token||'')))return fail(res,400,'Códigos de mesa inválidos.');
+    if(!Array.isArray(codes)||codes.length<1||codes.length>TABLE_COUNT||new Set(codes.map(code=>Number(code.number))).size!==codes.length||codes.some(code=>!Number.isInteger(Number(code.number))||Number(code.number)<1||Number(code.number)>TABLE_COUNT||!(/^[a-f0-9]{48}$/).test(code.token||'')))return fail(res,400,'Códigos de mesa inválidos.');
     let imported=0;
     for(const code of codes){
       const number=Number(code.number);
@@ -347,7 +348,7 @@ async function adminRoutes(req,res,path,url){
   const tableQr=path.match(/^\/api\/admin\/tables\/(\d+)\/qr\.svg$/);
   if(req.method==='GET'&&tableQr){
     const number=Number(tableQr[1]);
-    if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
+    if(number<1||number>TABLE_COUNT)return fail(res,404,'Mesa não encontrada.');
     const code=(await query('SELECT token FROM table_codes WHERE table_number=$1',[number]))[0];
     if(!code)return fail(res,404,'Mesa não encontrada.');
     const svg=await QRCode.toString(tableLink(req,number,code.token),{type:'svg',errorCorrectionLevel:'M',margin:2,width:440,color:{dark:'#193428',light:'#FFFFFF'}});
@@ -363,7 +364,7 @@ async function adminRoutes(req,res,path,url){
   const tableDetail=path.match(/^\/api\/admin\/tables\/(\d+)\/detail$/);
   if(req.method==='GET'&&tableDetail){
     const number=Number(tableDetail[1]);
-    if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
+    if(number<1||number>TABLE_COUNT)return fail(res,404,'Mesa não encontrada.');
     const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing') ORDER BY id DESC LIMIT 1",[number]))[0]||null;
     const [sessionItems,removalEvents]=session?await Promise.all([
       sessionOrders(session.id),
@@ -376,15 +377,15 @@ async function adminRoutes(req,res,path,url){
   const tableAdd=path.match(/^\/api\/admin\/tables\/(\d+)\/items$/);
   if(req.method==='POST'&&tableAdd){
     const number=Number(tableAdd[1]),input=await body(req),current=await settings(),shift=await service(current);
-    if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
-    if(!shift.acceptingOrders)return fail(res,409,'Pedidos indisponíveis neste horário. Ajuste o turno em Horários se necessário.');
+    if(number<1||number>TABLE_COUNT)return fail(res,404,'Mesa não encontrada.');
     if(typeof input.print!=='boolean')return fail(res,400,'Escolha se deseja imprimir este lançamento.');
     const productId=Number(input.productId);
     if(!Number.isInteger(productId)||productId<1)return fail(res,400,'Produto inválido.');
     const product=(await query('SELECT * FROM products WHERE id=$1',[productId]))[0];
     const components=product?await query('SELECT * FROM products WHERE id=ANY($1::int[])',[comboItemsOf(product).map(part=>Number(part.productId))]):[];
     const lookup=new Map([product,...components].filter(Boolean).map(row=>[row.id,row]));
-    let item;try{item=prepareTableItem(product,input,lookup,shift.period);}catch(error){return fail(res,409,error.message);}
+    const itemPeriod=tableProductPeriod(product,shift.period);
+    let item;try{item=prepareTableItem(product,input,lookup,itemPeriod);}catch(error){return fail(res,409,error.message);}
     const responsible=clean(input.responsible).slice(0,80),stamp=now();
     const existing=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing')",[number]))[0];
     if(!existing&&responsible.length<2)return fail(res,400,'Informe o nome do responsável pela mesa.');
@@ -401,7 +402,7 @@ async function adminRoutes(req,res,path,url){
     ), history AS (
       INSERT INTO events(order_id,event,detail,created_at)
       SELECT id,'created',$10,$6 FROM new_order RETURNING id
-    ) SELECT id FROM new_order`,[randomBytes(18).toString('hex'),session.responsible||responsible,shift.period,JSON.stringify([item]),item.lineTotal,stamp,number,session.id,input.print,`Lançamento pelo painel da mesa ${number}; impressão ${input.print?'solicitada':'dispensada'}.`]);
+    ) SELECT id FROM new_order`,[randomBytes(18).toString('hex'),session.responsible||responsible,itemPeriod,JSON.stringify([item]),item.lineTotal,stamp,number,session.id,input.print,`Lançamento pelo painel da mesa ${number}; impressão ${input.print?'solicitada':'dispensada'}.`]);
     return rows.length?send(res,201,{id:rows[0].id,printed:input.print}):fail(res,409,'A conta desta mesa foi fechada.');
   }
   const tableRemove=path.match(/^\/api\/admin\/tables\/orders\/(\d+)\/items\/(\d+)$/);

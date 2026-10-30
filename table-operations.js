@@ -2,6 +2,10 @@ import { comboItemsOf, comboDetails } from './combos.js';
 
 const clean = value => String(value ?? '').trim();
 
+export function tableProductPeriod(product, currentPeriod) {
+  return product?.period === 'both' ? (currentPeriod === 'breakfast' ? 'breakfast' : 'dinner') : product?.period;
+}
+
 export function prepareTableItem(product, entry, lookup, period) {
   const qty = Number(entry.qty);
   if (!product || !product.active || product.quote_only || !['breakfast', 'dinner'].includes(period) || ![period, 'both'].includes(product.period) || !Number.isInteger(qty) || qty < 1 || qty > 30) {

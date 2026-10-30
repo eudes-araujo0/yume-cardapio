@@ -1,6 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { randomBytes } from 'node:crypto';
 import { catalog } from '../catalog.js';
+import { TABLE_COUNT } from '../table-config.js';
 
 export const defaultSettings = {
   breakfastStart:'06:30',breakfastEnd:'09:30',holidayBreakfastStart:'07:00',holidayBreakfastEnd:'10:00',
@@ -92,7 +93,7 @@ export async function ensureDatabase(){
   if(initialization)return initialization;
   initialization=(async()=>{
     for(const statement of schema)await query(statement);
-    for(let number=1;number<=10;number++)await query('INSERT INTO table_codes(table_number,token) VALUES($1,$2) ON CONFLICT(table_number) DO NOTHING',[number,randomBytes(24).toString('hex')]);
+    for(let number=1;number<=TABLE_COUNT;number++)await query('INSERT INTO table_codes(table_number,token) VALUES($1,$2) ON CONFLICT(table_number) DO NOTHING',[number,randomBytes(24).toString('hex')]);
     const defaults=Object.entries(defaultSettings);
     const placeholders=defaults.map((_,i)=>`($${2*i+1},$${2*i+2})`).join(',');
     await query(`INSERT INTO settings(key,value) VALUES ${placeholders} ON CONFLICT(key) DO NOTHING`,defaults.flat());
