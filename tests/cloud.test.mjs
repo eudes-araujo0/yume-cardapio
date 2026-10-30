@@ -224,6 +224,39 @@ for(const id of [firstTableOrder.id,secondTableOrder.id]){
   assert.equal((await request('POST',`/api/admin/prints/${printed.result.job.id}/complete`,{success:true},cookie)).status,200);
 }
 const sessionId=tableState.session.id;
+// O atendente lança e retira itens sem abrir o cardápio público.
+assert.equal((await request('GET','/api/admin/tables/1/detail')).status,401);
+response=await request('POST','/api/admin/tables/1/items',{productId:breakfast.id,qty:1,extras:[],note:'Sem açúcar',print:false},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const manualNoPrint=response.result.id;
+assert.equal((await query('SELECT id FROM print_jobs WHERE order_id=$1',[manualNoPrint])).length,0);
+assert.equal((await request('GET','/api/admin/tables/1/detail',undefined,cookie)).result.orders.length,3);
+response=await request('POST',`/api/admin/tables/sessions/${sessionId}/print-last`,{},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+assert.equal(response.result.orderId,manualNoPrint);
+assert.equal((await request('POST',`/api/admin/tables/sessions/${sessionId}/print-last`,{},cookie)).status,409);
+let manualPrint=await request('POST','/api/admin/prints/claim',{printerName:'Estação web',width:'80'},cookie);
+assert.equal(manualPrint.result.job.order_id,manualNoPrint);
+assert.equal((await request('POST',`/api/admin/prints/${manualPrint.result.job.id}/complete`,{success:true},cookie)).status,200);
+response=await request('POST','/api/admin/tables/1/items',{productId:breakfast.id,qty:1,extras:[],note:'',print:true},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+const manualPrinted=response.result.id;
+assert.equal((await query('SELECT kind FROM print_jobs WHERE order_id=$1',[manualPrinted]))[0].kind,'pedido');
+response=await request('DELETE',`/api/admin/tables/orders/${secondTableOrder.id}/items/0`,{qty:1},cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal((await request('GET','/api/admin/tables/1/detail',undefined,cookie)).result.total,breakfast.price*4);
+response=await request('DELETE',`/api/admin/tables/orders/${manualNoPrint}/items/0`,{qty:1},cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal((await request('GET','/api/admin/tables/1/detail',undefined,cookie)).result.total,breakfast.price*3);
+assert.equal((await query("SELECT status FROM orders WHERE id=$1",[manualNoPrint]))[0].status,'cancelled');
+manualPrint=await request('POST','/api/admin/prints/claim',{printerName:'Estação web',width:'80'},cookie);
+assert.equal(manualPrint.result.job.order_id,manualPrinted);
+assert.equal((await request('POST',`/api/admin/prints/${manualPrint.result.job.id}/complete`,{success:true},cookie)).status,200);
+response=await request('POST',`/api/admin/tables/sessions/${sessionId}/print-last`,{},cookie);
+assert.equal(response.status,201,JSON.stringify(response.result));
+assert.equal((await query('SELECT kind FROM print_jobs WHERE id=$1',[response.result.jobId]))[0].kind,'reimpressao');
+manualPrint=await request('POST','/api/admin/prints/claim',{printerName:'Estação web',width:'80'},cookie);
+assert.equal((await request('POST',`/api/admin/prints/${manualPrint.result.job.id}/complete`,{success:true},cookie)).status,200);
 response=await request('POST',`/api/admin/tables/sessions/${sessionId}/close`,{},cookie);
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal((await request('POST',`/api/admin/tables/sessions/${sessionId}/close`,{},cookie)).status,409);
@@ -231,6 +264,8 @@ const afterClose=(await request('GET','/api/admin/dashboard',undefined,cookie)).
 assert.equal(afterClose.jobs.filter(job=>job.table_session_id===sessionId&&job.kind==='conta_mesa').length,1);
 assert.equal((await request('GET',`/api/tables/1?codigo=${tableCode}`)).result.session.status,'billing');
 assert.equal((await request('POST','/api/orders',tableOrder)).status,409);
+assert.equal((await request('POST','/api/admin/tables/1/items',{productId:breakfast.id,qty:1,extras:[],print:true},cookie)).status,409);
+assert.equal((await request('DELETE',`/api/admin/tables/orders/${firstTableOrder.id}/items/0`,{qty:1},cookie)).status,409);
 const bill=await request('GET',`/api/admin/tables/sessions/${sessionId}/bill?width=80`,undefined,cookie);
 assert.equal(bill.status,200);
 assert.equal(bill.result.total,breakfast.price*3);

@@ -7,6 +7,7 @@ import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
+import { prepareTableItem,removeTableItem } from '../table-operations.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -358,6 +359,72 @@ async function adminRoutes(req,res,path,url){
     const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[Number(tableBillPath[1])]))[0];
     if(!session)return fail(res,404,'Conta da mesa não encontrada.');
     return send(res,200,await tableBill(session,url.searchParams.get('width')||(await settings()).receiptWidth));
+  }
+  const tableDetail=path.match(/^\/api\/admin\/tables\/(\d+)\/detail$/);
+  if(req.method==='GET'&&tableDetail){
+    const number=Number(tableDetail[1]);
+    if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
+    const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing') ORDER BY id DESC LIMIT 1",[number]))[0]||null;
+    const orders=session?(await sessionOrders(session.id)).filter(order=>order.status!=='cancelled'):[];
+    return send(res,200,{number,session,orders,total:orders.filter(order=>order.status!=='cancelled').reduce((sum,order)=>sum+Number(order.total),0)});
+  }
+  const tableAdd=path.match(/^\/api\/admin\/tables\/(\d+)\/items$/);
+  if(req.method==='POST'&&tableAdd){
+    const number=Number(tableAdd[1]),input=await body(req),current=await settings(),shift=await service(current);
+    if(number<1||number>10)return fail(res,404,'Mesa não encontrada.');
+    if(!shift.acceptingOrders)return fail(res,409,'Pedidos indisponíveis neste horário. Ajuste o turno em Horários se necessário.');
+    if(typeof input.print!=='boolean')return fail(res,400,'Escolha se deseja imprimir este lançamento.');
+    const productId=Number(input.productId);
+    if(!Number.isInteger(productId)||productId<1)return fail(res,400,'Produto inválido.');
+    const product=(await query('SELECT * FROM products WHERE id=$1',[productId]))[0];
+    const components=product?await query('SELECT * FROM products WHERE id=ANY($1::int[])',[comboItemsOf(product).map(part=>Number(part.productId))]):[];
+    const lookup=new Map([product,...components].filter(Boolean).map(row=>[row.id,row]));
+    let item;try{item=prepareTableItem(product,input,lookup,shift.period);}catch(error){return fail(res,409,error.message);}
+    const responsible=clean(input.responsible).slice(0,80),stamp=now();
+    const existing=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing')",[number]))[0];
+    if(!existing&&responsible.length<2)return fail(res,400,'Informe o nome do responsável pela mesa.');
+    if(!existing)await query("INSERT INTO table_sessions(table_number,status,responsible,opened_at) VALUES($1,'open',$2,$3) ON CONFLICT(table_number) WHERE status IN ('open','billing') DO NOTHING",[number,responsible,stamp]);
+    const session=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing')",[number]))[0];
+    if(!session||session.status!=='open')return fail(res,409,'A conta desta mesa já foi fechada.');
+    const rows=await query(`WITH new_order AS (
+      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id)
+      SELECT $1,$2,'','table','','','Pagamento na mesa','',$3,'preparing',$4,$5,0,0,$5,'',$6,$6,'pay_at_table',0,0,$7,$8
+      WHERE EXISTS(SELECT 1 FROM table_sessions WHERE id=$8 AND status='open' FOR UPDATE) RETURNING id
+    ), print AS (
+      INSERT INTO print_jobs(order_id,kind,status,created_at)
+      SELECT id,'pedido','awaiting_printer',$6 FROM new_order WHERE $9::boolean RETURNING id
+    ), history AS (
+      INSERT INTO events(order_id,event,detail,created_at)
+      SELECT id,'created',$10,$6 FROM new_order RETURNING id
+    ) SELECT id FROM new_order`,[randomBytes(18).toString('hex'),session.responsible||responsible,shift.period,JSON.stringify([item]),item.lineTotal,stamp,number,session.id,input.print,`Lançamento pelo painel da mesa ${number}; impressão ${input.print?'solicitada':'dispensada'}.`]);
+    return rows.length?send(res,201,{id:rows[0].id,printed:input.print}):fail(res,409,'A conta desta mesa foi fechada.');
+  }
+  const tableRemove=path.match(/^\/api\/admin\/tables\/orders\/(\d+)\/items\/(\d+)$/);
+  if(req.method==='DELETE'&&tableRemove){
+    const input=await body(req),id=Number(tableRemove[1]),index=Number(tableRemove[2]),qty=Number(input.qty);
+    const order=(await query("SELECT o.* FROM orders o JOIN table_sessions s ON s.id=o.table_session_id WHERE o.id=$1 AND o.fulfillment='table' AND s.status='open'",[id]))[0];
+    if(!order||order.status==='cancelled')return fail(res,409,'Pedido não encontrado ou mesa já fechada.');
+    let change;try{change=removeTableItem(order,index,qty);}catch(error){return fail(res,400,error.message);}
+    const stamp=now();
+    const updated=await query(`UPDATE orders SET items=$1,subtotal=$2,total=$3,status=$4,updated_at=$5
+      WHERE id=$6 AND items=$7 AND EXISTS(SELECT 1 FROM table_sessions WHERE id=orders.table_session_id AND status='open' FOR UPDATE) RETURNING id`,
+      [JSON.stringify(change.items),change.subtotal,change.total,change.status,stamp,id,order.items]);
+    if(!updated.length)return fail(res,409,'A conta mudou. Atualize a mesa e tente novamente.');
+    if(!change.items.length)await query("UPDATE print_jobs SET status='cancelled',error='Pedido removido da conta antes da impressão.' WHERE order_id=$1 AND status IN ('pending','awaiting_printer')",[id]);
+    await event(id,'table_item_removed',JSON.stringify({name:change.removed.name,qty:change.removed.qty,lineTotal:change.removed.lineTotal}));
+    return send(res,200,{ok:true,total:change.total,removed:change.removed});
+  }
+  const tablePrintLast=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/print-last$/);
+  if(req.method==='POST'&&tablePrintLast){
+    const id=Number(tablePrintLast[1]);
+    const session=(await query("SELECT id FROM table_sessions WHERE id=$1 AND status='open'",[id]))[0];
+    if(!session)return fail(res,409,'A mesa não está em atendimento.');
+    const order=(await query("SELECT id FROM orders WHERE table_session_id=$1 AND status<>'cancelled' ORDER BY id DESC LIMIT 1",[id]))[0];
+    if(!order)return fail(res,404,'Nenhum pedido para imprimir nesta mesa.');
+    const prior=(await query("SELECT kind,status FROM print_jobs WHERE order_id=$1 AND kind IN ('pedido','reimpressao') ORDER BY id DESC LIMIT 1",[order.id]))[0];
+    if(prior&&['pending','awaiting_printer','printing'].includes(prior.status))return fail(res,409,'A última comanda já está na fila de impressão.');
+    const kind=prior?'reimpressao':'pedido';
+    return send(res,201,{orderId:order.id,jobId:await enqueuePrint(order.id,kind)});
   }
   const tableClose=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/close$/);
   if(req.method==='POST'&&tableClose){
