@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {setTestClient} from '../cloud/db.js';
-import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,sendOwnerEmail,validInfinitePayReceiptUrl} from '../cloud/owner-email.js';
+import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,sendOwnerEmail,validInfinitePayReceiptUrl} from '../cloud/owner-email.js';
 
 process.env.NODE_ENV='test';
 process.env.RESEND_API_KEY='re_test_only';
@@ -40,6 +40,9 @@ try{
   assert.equal(sent[0].body.to[0],'controledevendasyume@gmail.com');
   assert.match(sent[0].body.text,/Cuscuz recheado/);
   assert.match(sent[0].body.text,/R\$\s*37,00/);
+  assert.match(sent[0].body.html,/Venda #0042 confirmada/);
+  assert.match(sent[0].body.html,/PEDIDO ONLINE · PAGAMENTO CONFIRMADO/);
+  assert.match(sent[0].body.html,/Cuscuz recheado/);
   assert.equal(validInfinitePayReceiptUrl('https://evil.example/comprovante'),'');
   await queueInfinitePayReceiptEmail(order,'https://evil.example/comprovante');
   assert.equal((await database.query('SELECT count(*)::integer AS count FROM owner_notifications')).rows[0].count,1);
@@ -47,7 +50,17 @@ try{
   assert.equal(await sendOwnerEmail('online-receipt-42'),true);
   assert.equal(sent.length,2);
   assert.match(sent[1].body.text,/https:\/\/infinitepay\.io\/comprovante\/42/);
-  assert.equal((await database.query("SELECT count(*)::integer AS count FROM owner_notifications WHERE status='sent'")).rows[0].count,2);
+  assert.match(sent[1].body.html,/href="https:\/\/infinitepay\.io\/comprovante\/42"/);
+  const tableOrder={...order,id:32,customer:'Isabella <Teste>',fulfillment:'table',table_number:4,total:3700};
+  await queueTablePaymentEmail({id:7,status:'paid',table_number:4,responsible:'Isabella & Leo',payment_method:'Dinheiro',paid_at:'2026-10-30T02:12:00.000Z'},[tableOrder,{...tableOrder,id:33,status:'cancelled'}]);
+  assert.equal(await sendOwnerEmail('table-paid-7'),true);
+  assert.match(sent[2].body.subject,/mesa 04 recebida/);
+  assert.match(sent[2].body.html,/Pedido #0032/);
+  assert.match(sent[2].body.html,/Isabella &lt;Teste&gt;/);
+  assert.match(sent[2].body.html,/Isabella &amp; Leo/);
+  assert.doesNotMatch(sent[2].body.html,/Pedido #0033/);
+  assert.match(sent[2].body.html,/TOTAL RECEBIDO DA MESA/);
+  assert.equal((await database.query("SELECT count(*)::integer AS count FROM owner_notifications WHERE status='sent'")).rows[0].count,3);
 }finally{
   globalThis.fetch=originalFetch;
   delete process.env.RESEND_API_KEY;

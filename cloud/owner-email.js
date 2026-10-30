@@ -6,6 +6,18 @@ const date=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Recife',dat
 const orderCode=id=>`#${String(id).padStart(4,'0')}`;
 const itemsOf=order=>typeof order.items==='string'?JSON.parse(order.items):order.items;
 const stamp=()=>new Date().toISOString();
+const htmlEscape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+function orderHtml(order){
+  const rows=itemsOf(order).map(item=>`<tr><td style="padding:11px 0;border-bottom:1px solid #eee9df;vertical-align:top;color:#26362b;font-size:13px;line-height:1.5"><strong>${htmlEscape(item.qty)}× ${htmlEscape(item.name)}</strong>${(item.components||[]).map(part=>`<br><span style="color:#778075;font-size:11px">Inclui ${htmlEscape(Number(item.qty)*Number(part.qty))}× ${htmlEscape(part.name)}</span>`).join('')}${(item.extras||[]).map(extra=>`<br><span style="color:#778075;font-size:11px">+ ${htmlEscape(extra.name)}</span>`).join('')}${item.note?`<br><span style="color:#a45b3e;font-size:11px">Obs.: ${htmlEscape(item.note)}</span>`:''}</td><td align="right" style="padding:11px 0 11px 12px;border-bottom:1px solid #eee9df;white-space:nowrap;vertical-align:top;color:#26362b;font-size:13px;font-weight:700">${htmlEscape(money(item.lineTotal))}</td></tr>`).join('');
+  return `<tr><td style="padding:0 28px 20px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #e9e4d9;border-collapse:separate;background:#fff"><tr><td colspan="2" style="padding:15px 18px;background:#f4f2eb;color:#24382c;font-size:13px;font-weight:700">Pedido ${htmlEscape(orderCode(order.id))}<span style="color:#798178;font-weight:400"> · ${htmlEscape(order.customer)}</span></td></tr><tr><td colspan="2" style="padding:0 18px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%">${rows}</table></td></tr><tr><td style="padding:14px 18px;color:#71796f;font-size:12px">Total do pedido</td><td align="right" style="padding:14px 18px;color:#24382c;font-size:14px;font-weight:700;white-space:nowrap">${htmlEscape(money(order.total))}</td></tr></table></td></tr>`;
+}
+
+function emailHtml({label,title,description,facts=[],orders=[],totalLabel,total,footer,link}){
+  const factRows=facts.map(([name,value])=>`<tr><td style="padding:7px 0;color:#7b8278;font-size:12px;vertical-align:top">${htmlEscape(name)}</td><td align="right" style="padding:7px 0 7px 14px;color:#26362b;font-size:12px;font-weight:700;vertical-align:top;word-break:break-word">${htmlEscape(value)}</td></tr>`).join('');
+  const action=link?`<tr><td style="padding:4px 28px 26px"><a href="${htmlEscape(link)}" style="display:inline-block;padding:13px 18px;background:#ad5b3b;color:#fff;text-decoration:none;font-size:12px;font-weight:700">Abrir comprovante da InfinitePay →</a></td></tr>`:'';
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:0;background:#f3f1eb;font-family:Arial,Helvetica,sans-serif"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f3f1eb"><tr><td align="center" style="padding:28px 12px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;background:#fffdf9;border:1px solid #e6e2d8"><tr><td style="padding:25px 28px 20px;background:#1e2d24;color:#fff"><div style="font-family:Georgia,serif;font-size:27px;letter-spacing:3px;line-height:1">YUME</div><div style="margin-top:7px;font-size:9px;font-weight:700;letter-spacing:2px;color:#c8d4c4">CULINÁRIA ORIENTAL E REGIONAL</div></td></tr><tr><td style="height:4px;background:#b56443;font-size:1px;line-height:1px">&nbsp;</td></tr><tr><td style="padding:27px 28px 18px"><div style="color:#ad5b3b;font-size:10px;font-weight:700;letter-spacing:2px">${htmlEscape(label)}</div><h1 style="margin:11px 0 9px;color:#203428;font-family:Georgia,serif;font-size:27px;font-weight:400;line-height:1.2">${htmlEscape(title)}</h1><p style="margin:0;color:#697468;font-size:13px;line-height:1.6">${htmlEscape(description)}</p></td></tr><tr><td style="padding:0 28px 24px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-top:1px solid #ece8df;border-bottom:1px solid #ece8df">${factRows}</table></td></tr>${orders.map(orderHtml).join('')}${totalLabel?`<tr><td style="padding:2px 28px 25px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#203a2b"><tr><td style="padding:17px 18px;color:#e2e8df;font-size:12px;font-weight:700">${htmlEscape(totalLabel)}</td><td align="right" style="padding:17px 18px;color:#fff;font-size:21px;font-weight:700;white-space:nowrap">${htmlEscape(money(total))}</td></tr></table></td></tr>`:''}${action}<tr><td style="padding:18px 28px 24px;border-top:1px solid #ece8df;color:#8a8f85;font-size:11px;line-height:1.6">${htmlEscape(footer)}<br><span style="color:#aa5e40">Yume · Palmares, PE</span></td></tr></table></td></tr></table></body></html>`;
+}
 
 function itemLines(order){
   return itemsOf(order).flatMap(item=>[
@@ -42,21 +54,28 @@ export function validInfinitePayReceiptUrl(value){
   }catch{return '';}
 }
 
-async function queue(key,kind,subject,text){
+async function queue(key,kind,subject,text,html=''){
   await query(`INSERT INTO owner_notifications(event_key,kind,payload,created_at)
-    VALUES($1,$2,$3,$4) ON CONFLICT(event_key) DO NOTHING`,[key,kind,JSON.stringify({subject,text}),stamp()]);
+    VALUES($1,$2,$3,$4) ON CONFLICT(event_key) DO NOTHING`,[key,kind,JSON.stringify({subject,text,html}),stamp()]);
 }
 
 export async function queueOnlinePaymentEmail(order){
   if(order.payment_status!=='paid')return;
-  await queue(`online-paid-${order.id}`,'online_paid',`Yume · pagamento confirmado ${orderCode(order.id)}`,[
+  await queue(`online-paid-${order.id}`,'online_paid',`Yume · venda confirmada ${orderCode(order.id)} · ${money(order.total)}`,[
     'PAGAMENTO ONLINE CONFIRMADO',
     '',...orderSummary(order),'',
     'Forma de pagamento: InfinitePay',
     `Transação: ${order.transaction_nsu||'consulte a InfinitePay'}`,
     '',
     'Este resumo de venda não substitui nota fiscal.'
-  ].join('\n'));
+  ].join('\n'),emailHtml({
+    label:'PEDIDO ONLINE · PAGAMENTO CONFIRMADO',
+    title:`Venda ${orderCode(order.id)} confirmada`,
+    description:'Pagamento aprovado pela InfinitePay. Confira os produtos e o valor registrado.',
+    facts:[['Cliente',order.customer],['Atendimento',order.fulfillment==='delivery'?'Entrega':'Retirada'],['Recebido em',date(order.created_at)],['Transação',order.transaction_nsu||'Consulte a InfinitePay'],...(order.address?[['Endereço',order.address]]:[])],
+    orders:[order],totalLabel:'TOTAL RECEBIDO',total:order.total,
+    footer:'Resumo da venda para controle interno. Não substitui nota fiscal nem o comprovante da operadora.'
+  }));
 }
 
 export async function queueInfinitePayReceiptEmail(order,receiptUrl){
@@ -71,13 +90,20 @@ export async function queueInfinitePayReceiptEmail(order,receiptUrl){
     `Abrir comprovante emitido pela InfinitePay: ${safeUrl}`,
     '',
     'Este e-mail não substitui nota fiscal.'
-  ].join('\n'));
+  ].join('\n'),emailHtml({
+    label:'COMPROVANTE DA OPERADORA',title:`Comprovante ${orderCode(order.id)}`,
+    description:'Acesse o comprovante emitido pela InfinitePay para esta transação.',
+    facts:[['Cliente',order.customer],['Transação',order.transaction_nsu||'Consulte a InfinitePay']],
+    totalLabel:'VALOR PAGO',total:order.total,link:safeUrl,
+    footer:'O comprovante é emitido pela InfinitePay. Este e-mail não substitui nota fiscal.'
+  }));
 }
 
 export async function queueTablePaymentEmail(session,orders){
   if(session.status!=='paid')return;
   const consumed=orders.filter(order=>order.status!=='cancelled');
-  await queue(`table-paid-${session.id}`,'table_paid',`Yume · mesa ${session.table_number} paga`,[
+  const total=consumed.reduce((sum,order)=>sum+Number(order.total),0);
+  await queue(`table-paid-${session.id}`,'table_paid',`Yume · mesa ${String(session.table_number).padStart(2,'0')} recebida · ${money(total)}`,[
     'CONTA DA MESA RECEBIDA',
     `Mesa: ${session.table_number}`,
     `Responsável: ${session.responsible||'não informado'}`,
@@ -90,10 +116,16 @@ export async function queueTablePaymentEmail(session,orders){
       `Total do pedido: ${money(order.total)}`,
       ''
     ]),
-    `TOTAL DA MESA: ${money(consumed.reduce((sum,order)=>sum+Number(order.total),0))}`,
+    `TOTAL DA MESA: ${money(total)}`,
     '',
     'Pagamento registrado pela equipe no painel. Este resumo não substitui nota fiscal ou comprovante da operadora.'
-  ].join('\n'));
+  ].join('\n'),emailHtml({
+    label:'PEDIDO PRESENCIAL · PAGAMENTO RECEBIDO',title:`Mesa ${String(session.table_number).padStart(2,'0')} encerrada`,
+    description:'Conta consolidada do atendimento presencial, com os itens consumidos em cada pedido.',
+    facts:[['Responsável',session.responsible||'Não informado'],['Forma de pagamento',session.payment_method],['Quitada em',date(session.paid_at)],['Pedidos',String(consumed.length)]],
+    orders:consumed,totalLabel:'TOTAL RECEBIDO DA MESA',total,
+    footer:'Pagamento registrado pela equipe no painel. Este resumo não substitui nota fiscal ou comprovante da operadora.'
+  }));
 }
 
 export async function queueTestOwnerEmail(){
@@ -102,7 +134,12 @@ export async function queueTestOwnerEmail(){
     'Este é um teste de envio da Yume.',
     'O endereço do proprietário e o domínio de envio estão configurados.',
     'Nenhum pedido ou pagamento foi criado por este teste.'
-  ].join('\n'));
+  ].join('\n'),emailHtml({
+    label:'TESTE DE ENVIO',title:'Avisos de vendas ativos',
+    description:'Este é um teste do envio de e-mails da Yume. Nenhum pedido ou pagamento foi criado.',
+    facts:[['Destino',process.env.YUME_OWNER_EMAIL?.trim()||'controledevendasyume@gmail.com']],
+    footer:'Mensagem de teste do painel administrativo.'
+  }));
   return key;
 }
 
@@ -129,7 +166,7 @@ export async function sendOwnerEmail(eventKey){
       body:JSON.stringify({
         from:process.env.RESEND_FROM_EMAIL?.trim()||'Yume <pedidos@yumeculinariaoriental.com.br>',
         to:[process.env.YUME_OWNER_EMAIL?.trim()||'controledevendasyume@gmail.com'],
-        subject:payload.subject,text:payload.text
+        subject:payload.subject,text:payload.text,...(payload.html?{html:payload.html}:{})
       }),
       signal:AbortSignal.timeout(7000)
     });
