@@ -2,9 +2,9 @@ const $=s=>document.querySelector(s);
 const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((Number(n)||0)/100);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=s=>new Date(s).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-const labels={overview:'Visão geral',orders_online:'Pedidos Online',orders_in_person:'Pedidos Presenciais',orders_archive:'Pedidos Antigos',tables:'Mesas & QR Code',products:'Cardápio',combos:'Combos',schedule:'Horários',printing:'Impressão',coupons:'Cupons',reports:'Relatórios',payments:'Pagamentos',fiscal:'Fiscal'};
+const labels={overview:'Visão geral',orders_online:'Pedidos Online',orders_in_person:'Pedidos Presenciais',orders_archive:'Pedidos Antigos',tables:'Mesas & QR Code',products:'Cardápio',combos:'Combos',schedule:'Horários',printing:'Impressão',revenue:'Faturamento',coupons:'Cupons',reports:'Relatórios',payments:'Pagamentos',fiscal:'Fiscal'};
 const statusText={awaiting_payment:'Aguardando pagamento',received:'Recebido',preparing:'Em preparo',ready:'Pronto',on_the_way:'A caminho',delivered:'Entregue',cancelled:'Cancelado'};
-const state={data:null,view:'overview',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableSearch:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:''};
+const state={data:null,view:'overview',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableSearch:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:'',revenuePeriod:'day',revenueDate:'',revenueData:null,revenueLoadedAt:0};
 function toast(msg){const el=$('#admin-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
 function playOrderSound(){
@@ -135,6 +135,17 @@ function renderPrinting(){
     <div class="panel" style="margin-top:20px"><div class="panel-head"><h2>Histórico de impressão</h2></div><div class="panel-body printer-queue">${jobs.length?jobs.map(j=>`<div class="print-job"><div><strong>${printJobTitle(j)}</strong><small>${date(j.created_at)} · ${j.printer?esc(j.printer)+' · ':''}${j.attempts} tentativa(s)${j.error?' · '+esc(j.error):''}</small></div><span class="status-pill ${esc(j.status)}">${({awaiting_printer:'Aguardando impressora',pending:'Pendente',printing:'Enviando',printed:'Enviado',simulated:'Simulado',error:'Revisar erro'})[j.status]||esc(j.status)}</span>${j.status==='error'?`<button data-print-retry="${j.id}">Tentar novamente</button>`:''}</div>`).join(''):empty('Ainda não há impressões.')}</div></div>`;
 }
 function renderCoupons(){const cs=state.data.coupons;return `${heading('MAIS MOTIVOS PARA VOLTAR','Cupons','Crie ofertas simples para divulgar nas redes e estimular novos pedidos.',`<button class="btn btn-primary btn-small" id="new-coupon">+ Criar cupom</button>`)}<div class="notice-box green">O cupom <strong>YUME10</strong> já está disponível na demonstração: 10% de desconto.</div><div class="table-wrap"><table class="admin-table"><thead><tr><th>Código</th><th>Desconto</th><th>Status</th><th>Ação</th></tr></thead><tbody>${cs.map(c=>`<tr><td><strong>${esc(c.code)}</strong></td><td>${c.percent}%</td><td>${c.active?'<span class="status-pill printed">● Ativo</span>':'<span class="status-pill simulated">● Inativo</span>'}</td><td><button data-edit-coupon="${esc(c.code)}" class="btn btn-outline btn-small">Editar</button></td></tr>`).join('')}</tbody></table></div>`;}
+function renderRevenue(){
+  const report=state.revenueData,periodKey=state.revenuePeriod,period=report?.[periodKey],dateValue=state.revenueDate||state.data.localDate;
+  const dateLabel=day=>new Date(`${day}T12:00:00Z`).toLocaleDateString('pt-BR',{timeZone:'UTC'});
+  const options=[['day','Diário'],['week','Semanal'],['month','Mensal']];
+  const toolbar=`<div class="revenue-controls"><div class="revenue-tabs">${options.map(([key,label])=>`<button type="button" data-revenue-period="${key}" class="${periodKey===key?'active':''}" aria-pressed="${periodKey===key}">${label}</button>`).join('')}</div><div class="revenue-date"><label for="revenue-date">Data de referência</label><input id="revenue-date" type="date" value="${esc(dateValue)}" max="${esc(state.data.localDate)}"><button type="button" id="revenue-refresh">Atualizar ↻</button></div></div>`;
+  if(!report)return `${heading('RESULTADOS DA YUME','Faturamento','Consulte os recebimentos por dia, semana ou mês.')}${toolbar}<div class="panel">${empty('Carregando faturamento…')}</div>`;
+  const max=Math.max(1,...period.slots.map(slot=>slot.amount));
+  const range=periodKey==='day'?dateLabel(period.start):`${dateLabel(period.start)} a ${dateLabel(period.end)}`;
+  const sourceLabel={online:'Online · InfinitePay',presencial:'Mesas presenciais',dinheiro:'Dinheiro na entrega/retirada'};
+  return `${heading('RESULTADOS DA YUME','Faturamento','Recebimentos confirmados e contas de mesa pagas, conforme a data de pagamento.')}${toolbar}<div class="revenue-period-cards">${options.map(([key,label])=>`<button type="button" class="revenue-period-card ${periodKey===key?'active':''}" data-revenue-period="${key}"><small>${label}</small><strong>${money(report[key].total)}</strong><span>${report[key].count} recebimento(s)</span></button>`).join('')}</div><div class="revenue-summary"><div class="panel"><div class="panel-head"><h2>${options.find(([key])=>key===periodKey)[1]} · ${range}</h2></div><div class="panel-body"><div class="revenue-total">${money(period.total)}</div><p>${period.count} recebimento(s) · valor médio ${money(period.count?Math.round(period.total/period.count):0)}</p><div class="revenue-source-list">${Object.entries(sourceLabel).map(([key,label])=>`<div><span>${label}</span><strong>${money(period.totals[key])}</strong></div>`).join('')}</div></div></div><div class="panel"><div class="panel-head"><h2>${periodKey==='day'?'Por hora':'Por dia'}</h2></div><div class="panel-body"><div class="revenue-bars" role="img" aria-label="Faturamento ${periodKey==='day'?'por hora':'por dia'}">${period.slots.map(slot=>`<div class="revenue-bar"><div class="revenue-bar-track"><span style="height:${slot.amount?Math.max(6,Math.round(slot.amount/max*100)):0}%" title="${esc(slot.label)} · ${money(slot.amount)}"></span></div><small>${esc(slot.label)}</small></div>`).join('')}</div></div></div></div><div class="panel"><div class="panel-head"><h2>Recebimentos do período</h2><span>${period.entries.length} registro(s)</span></div><div class="table-wrap"><table class="admin-table"><thead><tr><th>Data</th><th>Pedido / mesa</th><th>Cliente</th><th>Origem</th><th>Forma</th><th>Valor</th></tr></thead><tbody>${period.entries.map(entry=>`<tr><td>${date(entry.occurredAt)}</td><td><strong>${esc(entry.code)}</strong></td><td>${esc(entry.customer||'—')}</td><td>${esc(sourceLabel[entry.source])}</td><td>${esc(entry.method)}</td><td><strong>${money(entry.amount)}</strong></td></tr>`).join('')}</tbody></table>${period.entries.length?'':empty('Nenhum recebimento registrado neste período.')}</div></div><div class="notice-box">Dinheiro na entrega ou retirada entra quando o pedido é marcado como entregue ou retirado. Pagamentos de teste e pedidos aguardando pagamento não entram no faturamento. Estornos não são conciliados automaticamente.</div>`;
+}
 function renderReports(){const orders=state.data.orders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status));const rank=new Map();const periods={breakfast:{orders:0,revenue:0},dinner:{orders:0,revenue:0}};for(const o of orders){periods[o.period].orders++;periods[o.period].revenue+=o.total;for(const i of o.items)rank.set(i.name,(rank.get(i.name)||0)+i.qty);}const top=[...rank.entries()].sort((a,b)=>b[1]-a[1]).slice(0,7),max=top[0]?.[1]||1;return `${heading('NÚMEROS QUE CONTAM HISTÓRIAS','Relatórios','Uma visão clara dos pedidos registrados nesta demonstração.',`<a class="btn btn-outline btn-small" href="/api/admin/export">Exportar pedidos CSV ↓</a>`)}<div class="metric-grid"><div class="metric"><small>Pedidos registrados</small><strong>${orders.length}</strong></div><div class="metric"><small>Vendas registradas</small><strong>${money(orders.reduce((n,o)=>n+o.total,0))}</strong></div><div class="metric"><small>Manhã</small><strong>${periods.breakfast.orders}</strong><span>${money(periods.breakfast.revenue)}</span></div><div class="metric"><small>Noite</small><strong>${periods.dinner.orders}</strong><span>${money(periods.dinner.revenue)}</span></div></div><div class="admin-grid"><div class="panel"><div class="panel-head"><h2>Produtos mais pedidos</h2></div><div class="panel-body report-bars">${top.length?top.map(([name,n])=>`<div class="report-bar"><div><strong>${esc(name)}</strong><span>${n} unidade(s)</span></div><div class="report-track"><div class="report-fill" data-width="${Math.round(n/max*100)}%"></div></div></div>`).join(''):empty('As preferências aparecerão depois do primeiro pedido.')}</div></div><div class="panel"><div class="panel-head"><h2>Leitura rápida</h2></div><div class="panel-body"><p class="mini-chart">Use os dados para ajustar destaque de produtos, horários, combos e campanhas. Este relatório usa os pedidos registrados nesta demonstração.</p><div class="order-mini"><div class="order-icon">☀</div><div class="order-mini-info"><strong>Café da manhã</strong><small>${periods.breakfast.orders} pedidos · ${money(periods.breakfast.revenue)}</small></div></div><div class="order-mini"><div class="order-icon">☾</div><div class="order-mini-info"><strong>Sushi & jantar</strong><small>${periods.dinner.orders} pedidos · ${money(periods.dinner.revenue)}</small></div></div></div></div></div>`;}
 function renderPayments(){
   const orders=state.data.orders.filter(o=>o.status!=='cancelled');
@@ -164,7 +175,7 @@ function renderView(animate=true,onlyIfChanged=false){
   if(!state.data)return;
   $('#crumb').textContent=labels[state.view];
   document.querySelectorAll('#admin-nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));
-  const render={overview:renderOverview,orders_online:renderOrders,orders_in_person:renderOrders,orders_archive:renderArchive,tables:renderTables,products:renderProducts,combos:renderCombos,schedule:renderSchedule,printing:renderPrinting,coupons:renderCoupons,reports:renderReports,payments:renderPayments,fiscal:renderFiscal}[state.view];
+  const render={overview:renderOverview,orders_online:renderOrders,orders_in_person:renderOrders,orders_archive:renderArchive,tables:renderTables,products:renderProducts,combos:renderCombos,schedule:renderSchedule,printing:renderPrinting,revenue:renderRevenue,coupons:renderCoupons,reports:renderReports,payments:renderPayments,fiscal:renderFiscal}[state.view];
   const markup=render();
   if(onlyIfChanged&&state.lastView===state.view&&state.lastMarkup===markup)return;
   $('#admin-content').innerHTML=markup;
@@ -191,7 +202,13 @@ function updateAdminCountdown(){
   });
 }
 setInterval(updateAdminCountdown,1000);
-function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
+async function loadRevenue(showToast=true){
+  if(!state.data)return;
+  const date=state.revenueDate||state.data.localDate;
+  try{state.revenueData=await api(`/api/admin/revenue?date=${encodeURIComponent(date)}`);state.revenueDate=date;state.revenueLoadedAt=Date.now();if(state.view==='revenue')renderView(false);}
+  catch(error){if(showToast)toast(error.message);}
+}
+function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
 function modal(html){$('#admin-modal').innerHTML=html;$('#admin-modal-backdrop').classList.remove('hidden');if(window.gsap)gsap.fromTo('#admin-modal',{opacity:0,y:18},{opacity:1,y:0,duration:.25});}
 function closeModal(){$('#admin-modal-backdrop').classList.add('hidden')}
 function orderModal(id){
@@ -394,6 +411,16 @@ document.addEventListener('click',e=>{
   if(remove){e.preventDefault();e.stopImmediatePropagation();return deleteOrder(remove.dataset.deleteOrder);}
   const channel=e.target.closest('[data-archive-channel]');
   if(channel){e.preventDefault();e.stopImmediatePropagation();state.archiveChannel=channel.dataset.archiveChannel;return renderView(false);}
+  const revenuePeriod=e.target.closest('[data-revenue-period]');
+  if(revenuePeriod){e.preventDefault();e.stopImmediatePropagation();state.revenuePeriod=revenuePeriod.dataset.revenuePeriod;return renderView(false);}
+  if(e.target.closest('#revenue-refresh')){e.preventDefault();e.stopImmediatePropagation();return loadRevenue();}
+});
+document.addEventListener('change',e=>{
+  if(e.target.id!=='revenue-date')return;
+  state.revenueDate=e.target.value;
+  state.revenueData=null;
+  renderView(false);
+  loadRevenue();
 });
 document.addEventListener('input',e=>{
   if(e.target.id!=='archive-search')return;
@@ -465,7 +492,7 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('input',e=>{if(e.target.id!=='product-search')return;state.productSearch=e.target.value.toLowerCase();const pos=e.target.selectionStart;renderView(false);const input=$('#product-search');input.focus();input.setSelectionRange(pos,pos);});
 document.addEventListener('change',e=>{if(e.target.id==='product-period'){state.productPeriod=e.target.value;renderView(false);}if(e.target.id==='show-inactive'){state.showInactive=e.target.checked;renderView(false);}});
 function shouldRefreshView(){return ['overview','orders_online','orders_in_person','orders_archive','tables','printing','reports'].includes(state.view)&&$('#admin-modal-backdrop').classList.contains('hidden')&&document.activeElement?.id!=='archive-search'&&!document.activeElement?.closest('#printer-form');}
-async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refresh(shouldRefreshView(),false);}catch{}finally{state.polling=false;}}
+async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refresh(shouldRefreshView(),false);if(state.view==='revenue'&&Date.now()-state.revenueLoadedAt>30000)await loadRevenue(false);}catch{}finally{state.polling=false;}}
 function startPolling(){clearInterval(state.timer);state.timer=setInterval(pollDashboard,5000);}
 document.addEventListener('click',async event=>{
   const sound=event.target.closest('.order-sound-toggle');

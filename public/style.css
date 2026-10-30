@@ -282,3 +282,29 @@
 .archive-filters button.active{background:#22382b;border-color:#22382b;color:#fff}
 #archive-search{min-height:38px;min-width:220px;padding:8px 12px;border:1px solid #e3dfd3;background:#fff;color:#22382b;font:inherit;font-size:11px}
 @media(max-width:760px){.archive-toolbar{align-items:stretch;flex-direction:column}#archive-search{width:100%;min-width:0}}
+.revenue-controls{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.admin-sidebar nav{min-height:0;overflow-y:auto;scrollbar-width:thin}
+.revenue-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.revenue-tabs button,.revenue-date button{border:1px solid #dcded5;background:#fff;color:#364638;padding:11px 16px;font-size:11px;font-weight:700}
+.revenue-tabs button.active{background:#263d2e;border-color:#263d2e;color:#fff}
+.revenue-date{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.revenue-date label{display:grid;gap:5px;font-size:10px;color:#718073}
+.revenue-date input{height:37px;border:1px solid #dcded5;background:#fff;padding:5px 9px;color:#25372c;font:inherit;font-size:11px}
+.revenue-period-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.revenue-period-card{text-align:left;background:#fff;border:1px solid #e4e8df;padding:21px;display:grid;gap:8px;color:#24352a}
+.revenue-period-card.active{border-color:#405d48;box-shadow:inset 0 3px #405d48}
+.revenue-period-card small{color:#8a9187;font-size:10px;text-transform:uppercase;letter-spacing:.1em}
+.revenue-period-card strong{font:500 clamp(22px,2.4vw,32px)/1.1 var(--serif)}
+.revenue-period-card span{font-size:10px;color:#758174}
+.revenue-summary{display:grid;grid-template-columns:minmax(280px,.85fr) minmax(0,1.15fr);gap:16px}
+.revenue-summary .panel-head span{font-size:10px;color:#889187}
+.revenue-total{font:500 clamp(30px,3vw,44px)/1.1 var(--serif);color:#294531}
+.revenue-summary p{font-size:11px;color:#818980;margin:10px 0 23px}
+.revenue-source-list>div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #edf0e9;padding:11px 0;font-size:11px}
+.revenue-source-list strong{color:#294531}
+.revenue-bars{height:185px;display:flex;gap:5px;align-items:end;overflow-x:auto;padding:3px 0 10px}
+.revenue-bar{flex:1 0 18px;min-width:18px;height:100%;display:grid;grid-template-rows:minmax(0,1fr) 16px;text-align:center}
+.revenue-bar-track{display:flex;align-items:end;background:#f1f3ed;min-height:0}
+.revenue-bar-track span{width:100%;background:#ab6345;min-height:0;transition:height .3s}
+.revenue-bar small{font-size:9px;color:#889187;align-self:end}
+@media(max-width:800px){.revenue-summary{grid-template-columns:1fr}.revenue-period-cards{gap:7px}.revenue-period-card{padding:12px}.revenue-period-card strong{font-size:18px}.revenue-controls{align-items:stretch;flex-direction:column}}

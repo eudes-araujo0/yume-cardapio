@@ -11,6 +11,7 @@ import { buildReceipt, buildTableBill, receiptText, sampleOrder } from './receip
 import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
 import { orderWindowStart, splitOrdersByLocalDay } from './order-history.js';
+import { revenueWindow, buildRevenueReport } from './revenue.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from './product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from './combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from './table-operations.js';
@@ -349,6 +350,15 @@ async function handle(req,res){
   if(p.startsWith('/api/admin/')){
     if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
     if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
+    if(req.method==='GET'&&p==='/api/admin/revenue'){
+      const date=url.searchParams.get('date')||localStamp().date;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(`${date}T12:00:00Z`))||new Date(`${date}T12:00:00Z`).toISOString().slice(0,10)!==date||date>localStamp().date)return fail(res,400,'Escolha uma data válida até hoje.');
+      const {fromUtc,toUtc}=revenueWindow(date);
+      const online=db.prepare("SELECT o.id,o.customer,o.total AS amount,e.created_at AS occurred_at,'online' AS source,'InfinitePay' AS method FROM events e JOIN orders o ON o.id=e.order_id WHERE e.event='payment_paid' AND e.created_at>=? AND e.created_at<? AND o.payment_status='paid' AND o.fulfillment<>'table'").all(fromUtc,toUtc);
+      const cash=db.prepare("SELECT id,customer,total AS amount,updated_at AS occurred_at,'dinheiro' AS source,'Dinheiro na entrega' AS method FROM orders WHERE payment='Dinheiro na entrega' AND status='delivered' AND updated_at>=? AND updated_at<?").all(fromUtc,toUtc);
+      const tables=db.prepare("SELECT s.id,s.responsible AS customer,s.table_number,s.payment_method AS method,s.paid_at AS occurred_at,'presencial' AS source,COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN o.total ELSE 0 END),0) AS amount FROM table_sessions s LEFT JOIN orders o ON o.table_session_id=s.id WHERE s.status='paid' AND s.paid_at>=? AND s.paid_at<? GROUP BY s.id").all(fromUtc,toUtc);
+      return json(res,200,buildRevenueReport([...online,...cash,...tables.map(row=>({...row,code:`Mesa ${String(row.table_number).padStart(2,'0')}`}))],date));
+    }
     if(req.method==='POST'&&p==='/api/admin/images'){let photo;try{photo=parseProductImage((await body(req)).dataUrl);}catch(error){return fail(res,400,error.message);}const id=randomBytes(16).toString('hex');db.prepare('INSERT INTO product_images(id,mime,data,created_at) VALUES(?,?,?,?)').run(id,photo.mime,photo.base64,now());return json(res,201,{url:productImagePath(id)});}
     const tableQr=p.match(/^\/api\/admin\/tables\/(\d+)\/qr\.svg$/);
     if(req.method==='GET'&&tableQr){const number=Number(tableQr[1]),code=db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(number);if(number<1||number>TABLE_COUNT||!code)return fail(res,404,'Mesa não encontrada.');const svg=await QRCode.toString(tableLink(req,number,code.token),{type:'svg',errorCorrectionLevel:'M',margin:2,width:440,color:{dark:'#193428',light:'#FFFFFF'}});return text(res,200,svg,'image/svg+xml; charset=utf-8');}

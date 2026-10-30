@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { orderWindowStart,splitOrdersByLocalDay } from '../order-history.js';
+import { revenueWindow,buildRevenueReport } from '../revenue.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
@@ -324,6 +325,23 @@ async function adminRoutes(req,res,path,url){
   if(!path.startsWith('/api/admin/'))return null;
   if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
   if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
+  if(req.method==='GET'&&path==='/api/admin/revenue'){
+    const date=url.searchParams.get('date')||localStamp().date;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(`${date}T12:00:00Z`))||new Date(`${date}T12:00:00Z`).toISOString().slice(0,10)!==date||date>localStamp().date)return fail(res,400,'Escolha uma data válida até hoje.');
+    const {fromUtc,toUtc}=revenueWindow(date);
+    const [online,cash,tables]=await Promise.all([
+      query(`SELECT o.id,o.customer,o.total AS amount,e.created_at AS occurred_at,'online' AS source,'InfinitePay' AS method
+        FROM events e JOIN orders o ON o.id=e.order_id
+        WHERE e.event='payment_paid' AND e.created_at>=$1 AND e.created_at<$2 AND o.payment_status='paid' AND o.fulfillment<>'table'`,[fromUtc,toUtc]),
+      query(`SELECT id,customer,total AS amount,updated_at AS occurred_at,'dinheiro' AS source,'Dinheiro na entrega' AS method
+        FROM orders WHERE payment='Dinheiro na entrega' AND status='delivered' AND updated_at>=$1 AND updated_at<$2`,[fromUtc,toUtc]),
+      query(`SELECT s.id,s.responsible AS customer,s.table_number,s.payment_method AS method,s.paid_at AS occurred_at,'presencial' AS source,
+        COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN o.total ELSE 0 END),0)::integer AS amount
+        FROM table_sessions s LEFT JOIN orders o ON o.table_session_id=s.id
+        WHERE s.status='paid' AND s.paid_at>=$1 AND s.paid_at<$2 GROUP BY s.id`,[fromUtc,toUtc])
+    ]);
+    return send(res,200,buildRevenueReport([...online,...cash,...tables.map(row=>({...row,code:`Mesa ${String(row.table_number).padStart(2,'0')}`}))],date));
+  }
   if(req.method==='POST'&&path==='/api/admin/email/test'){
     if(!process.env.RESEND_API_KEY)return fail(res,409,'Cadastre RESEND_API_KEY na Vercel antes de testar.');
     const key=await queueTestOwnerEmail();
