@@ -25,7 +25,7 @@ try {
   )
   & $compiler @installerArgs
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryInstaller)) { throw 'Não foi possível compilar o instalador.' }
-  Move-Item -LiteralPath $temporaryInstaller -Destination $outputInstaller -Force
+  Copy-Item -LiteralPath $temporaryInstaller -Destination $outputInstaller -Force
 
   Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -45,7 +45,7 @@ try {
       [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.source,$file.name,[IO.Compression.CompressionLevel]::Optimal)
     }
   } finally { $archive.Dispose() }
-  Move-Item -LiteralPath $temporaryZip -Destination $outputZip -Force
+  Copy-Item -LiteralPath $temporaryZip -Destination $outputZip -Force
   Write-Output "Pacote atualizado: $outputZip"
   Write-Output "Instalador atualizado: $outputInstaller"
 } finally {

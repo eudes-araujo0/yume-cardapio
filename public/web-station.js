@@ -84,10 +84,18 @@ async function preparePrint() {
   const receipt = el('station-receipt'); await document.fonts.ready;
   const logo = receipt.querySelector('img');
   if (logo && !logo.complete) await Promise.race([new Promise(resolve => { logo.onload = resolve; logo.onerror = resolve; }), new Promise(resolve => setTimeout(resolve, 1200))]);
-  const width = safeWidth(state.current.receipt.width), height = Math.max(65, Math.ceil(receipt.getBoundingClientRect().height * 25.4 / 96) + 4);
+  const width = safeWidth(state.current.receipt.width);
+  const height = Math.min(250, Math.max(65, Math.ceil(receipt.getBoundingClientRect().height * 25.4 / 96) + 4));
   let rule = el('station-page-size');
   if (!rule) { rule = document.createElement('style'); rule.id = 'station-page-size'; document.head.append(rule); }
+  // A altura fixa deixa o navegador continuar em outra folha quando o driver
+  // térmico não aceita uma página tão comprida quanto a conta inteira.
   rule.textContent = `@page { size: ${width}mm ${height}mm; margin: 0; }`;
+  el('station-print-content')?.remove();
+  const copy = receipt.cloneNode(true);
+  copy.id = 'station-print-content';
+  document.body.append(copy);
+  window.addEventListener('afterprint', () => copy.remove(), { once: true });
   window.print();
 }
 async function openUsb(device) {
