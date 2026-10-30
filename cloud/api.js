@@ -438,6 +438,14 @@ async function adminRoutes(req,res,path,url){
     ) SELECT id FROM closed`,[stamp,id]);
     return rows.length?send(res,200,{ok:true,sessionId:id}):fail(res,409,'A mesa está vazia ou a conta já foi fechada.');
   }
+  const tableReopen=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/reopen$/);
+  if(req.method==='POST'&&tableReopen){
+    const id=Number(tableReopen[1]),stamp=now();
+    const rows=await query("UPDATE table_sessions SET status='open',closed_at='' WHERE id=$1 AND status='billing' RETURNING id,table_number",[id]);
+    if(!rows.length)return fail(res,409,'Somente contas fechadas e ainda não pagas podem ser reabertas.');
+    await query("UPDATE print_jobs SET status='cancelled',error='Conta reaberta antes do pagamento; uma nova via será emitida no próximo fechamento.' WHERE table_session_id=$1 AND kind IN ('conta_mesa','reimpressao_conta') AND status IN ('pending','awaiting_printer')",[id]);
+    return send(res,200,{ok:true,sessionId:id,tableNumber:rows[0].table_number,reopenedAt:stamp});
+  }
   const tablePay=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/pay$/);
   if(req.method==='POST'&&tablePay){
     const input=await body(req),method=clean(input.method);
@@ -636,6 +644,10 @@ async function adminRoutes(req,res,path,url){
     if(isTableBill){
       const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[job.table_session_id]))[0];
       if(!session)return fail(res,404,'Conta da mesa não encontrada para impressão.');
+      if(session.status==='open'){
+        await query("UPDATE print_jobs SET status='cancelled',error='Conta reaberta antes do pagamento.' WHERE id=$1 AND status='printing'",[job.id]);
+        return send(res,200,{job:null});
+      }
       return send(res,200,{job,receipt:await tableBill(session,width)});
     }
     const order=isTest?sampleOrder(job.sample_at):orderOut((await query('SELECT * FROM orders WHERE id=$1',[job.order_id]))[0],true);
