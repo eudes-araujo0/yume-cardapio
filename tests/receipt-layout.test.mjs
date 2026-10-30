@@ -14,4 +14,7 @@ for (const receipt of [buildReceipt(order, 80), bill]) {
   assert.ok(receipt.lines.filter(line => ['item', 'summary', 'total'].includes(line.style) && line.text.includes('R$')).every(line => line.text.length === 37));
 }
 assert.ok(bill.lines.some(line => line.text === 'CONTA DE CONSUMO · NÃO FISCAL'));
+assert.ok(buildReceipt(order,80).lines.some(line=>line.text==='PEDIDO ONLINE'));
+assert.ok(buildReceipt({...order,fulfillment:'table',table_number:1},80).lines.some(line=>line.text==='PEDIDO PRESENCIAL'));
+assert.ok(bill.lines.some(line=>line.text==='PEDIDOS PRESENCIAIS'));
 console.log('Comanda e conta de mesa: valores completos com margem em 80 mm.');

@@ -45,6 +45,7 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   add('COMANDA DE PRODUÇÃO', 'subtitle');
   rule();
   add(`PEDIDO ${order.code}`, 'order');
+  add(order.fulfillment === 'table' ? 'PEDIDO PRESENCIAL' : 'PEDIDO ONLINE', 'tag');
   add(normalized(copy).toUpperCase(), 'tag');
   add(new Date(order.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), 'body');
   add(`${order.period === 'breakfast' ? 'CAFÉ DA MANHÃ' : 'SUSHI & JANTAR'} · ${order.fulfillment === 'table' ? `MESA ${String(order.table_number).padStart(2, '0')}` : order.fulfillment === 'delivery' ? 'ENTREGA' : 'RETIRADA'}`, 'tag');
@@ -122,6 +123,7 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
   add('CONTA DE CONSUMO · NÃO FISCAL', 'subtitle');
   rule();
   add(`MESA ${String(table.table_number).padStart(2, '0')}`, 'order');
+  add('PEDIDOS PRESENCIAIS', 'tag');
   add(normalized(copy).toUpperCase(), 'tag');
   add(new Date(table.opened_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), 'body');
   if (table.responsible) add(`Responsável: ${normalized(table.responsible)}`);
