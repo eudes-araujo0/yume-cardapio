@@ -16,6 +16,7 @@ import { parseProductImage,productImagePath,validateProductPhotos } from './prod
 import { comboItemsOf,comboDetails,validateComboInput } from './combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from './table-operations.js';
 import { TABLE_COUNT } from './table-config.js';
+import { suggestedCategoryOrder,validCategoryOrder } from './menu-order.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -85,7 +86,7 @@ const defaults = {
   breakfastStart:'06:30', breakfastEnd:'09:30', holidayBreakfastStart:'07:00', holidayBreakfastEnd:'10:00', dinnerStart:'18:00', dinnerEnd:'23:00', periodOverride:'auto',
   deliveryFee:'700', freeDeliveryAbove:'12000', estimatedMinutes:'35',
   openOrders:'true', banner:'Sabores que encontram histórias.', printMode:'windows', printerName:'', receiptWidth:'80',
-  fiscalProvider:'', fiscalEnabled:'false', infinitePayHandle:'eudes-junior12'
+  fiscalProvider:'', fiscalEnabled:'false', infinitePayHandle:'eudes-junior12', menuCategoryOrder:JSON.stringify(suggestedCategoryOrder)
 };
 const putSetting = db.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
 for (const [k,v] of Object.entries(defaults)) if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(k)) putSetting.run(k,v);
@@ -197,7 +198,7 @@ const sign = value => createHmac('sha256',secret).update(value).digest('hex');
 function signedIn(req) { const cookie=req.headers.cookie?.match(/(?:^|; )yume_admin=([^;]+)/)?.[1]; if(!cookie) return false; const [v,mac]=cookie.split('.'); if(!v||!mac) return false; const expected=sign(v); return mac.length===expected.length && timingSafeEqual(Buffer.from(mac),Buffer.from(expected)) && Number(v)>Date.now(); }
 function productOut(p) { return {...p, popular:!!p.popular, active:!!p.active, quoteOnly:!!p.quote_only, extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]'),comboItems:comboItemsOf(p)}; }
 function catalogOut(rows,period=null){const lookup=new Map(rows.map(row=>[row.id,row]));return rows.flatMap(row=>{const isCombo=comboItemsOf(row).length>0,details=isCombo?comboDetails(row,lookup,period==='browse'?row.period:period):null;if(period&&isCombo&&(!details||details.originalPrice<=row.price))return [];return [{...productOut(row),isCombo,originalPrice:details?.originalPrice||0,comboComponents:details?.components||[]}];});}
-function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured:infinitePayReady(s.infinitePayHandle),settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,deliveryFee:Number(s.deliveryFee),freeDeliveryAbove:Number(s.freeDeliveryAbove),estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto'},products:catalogOut(products,service.period==='closed'?'browse':service.period)}; }
+function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured:infinitePayReady(s.infinitePayHandle),settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,deliveryFee:Number(s.deliveryFee),freeDeliveryAbove:Number(s.freeDeliveryAbove),estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto',menuCategoryOrder:s.menuCategoryOrder},products:catalogOut(products,service.period==='closed'?'browse':service.period)}; }
 function event(orderId,name,detail='') { db.prepare('INSERT INTO events (order_id,event,detail,created_at) VALUES (?,?,?,?)').run(orderId,name,detail,now()); }
 function orderOut(o,priv=false) { if(!o) return null; const r={...o,items:JSON.parse(o.items),code:'#'+String(o.id).padStart(4,'0')}; if(!priv) {delete r.token; delete r.phone; delete r.address; delete r.reference;} return r; }
 function tableLink(req,number,token){const origin=`http://localhost:${Number(process.env.PORT||4173)}`;return `${origin}/cardapio?mesa=${number}&codigo=${encodeURIComponent(token)}`;}
@@ -425,7 +426,7 @@ async function handle(req,res){
       const tmp=path.join(dataDir,'list-printers.ps1');fs.writeFileSync(tmp,'Add-Type -AssemblyName System.Drawing; [System.Drawing.Printing.PrinterSettings]::InstalledPrinters | Sort-Object -Unique | ConvertTo-Json -Compress','utf8');const result=await new Promise(resolve=>{const c=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',tmp],{windowsHide:true});let out='',err='';c.stdout.on('data',b=>out+=b);c.stderr.on('data',b=>err+=b);c.on('close',code=>resolve({code,out,err}));c.on('error',e=>resolve({code:1,out:'',err:e.message}));});if(result.code!==0)return json(res,200,{printers:[],error:result.err.trim()});let names=[];try{const value=JSON.parse(result.out.trim());names=Array.isArray(value)?value:[value];}catch{}return json(res,200,{printers:names});
     }
     if(req.method==='PUT'&&p==='/api/admin/settings'){
-      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle'];
+      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
       const proposed={...allSettings()};
       for(const k of allow){if(!(k in b))continue;const v=clean(b[k]);
         if((k.endsWith('Start')||k.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))return fail(res,400,'Horário inválido.');
@@ -433,6 +434,7 @@ async function handle(req,res){
         if(k==='printMode'&&!['simulation','windows','browser'].includes(v))return fail(res,400,'Modo de impressão inválido.');
         if(k==='receiptWidth'&&!['58','80'].includes(v))return fail(res,400,'Largura inválida.');
         if(k==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(v.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
+        if(k==='menuCategoryOrder'&&!validCategoryOrder(v,db.prepare('SELECT DISTINCT category FROM products').all().map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
         if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
         proposed[k]=k==='infinitePayHandle'?v.replace(/^\$/,''):v;
       }

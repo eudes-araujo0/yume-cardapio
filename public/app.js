@@ -27,6 +27,7 @@ function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('sh
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json();}catch{d={error:'Erro de conexão.'};}if(!r.ok)throw new Error(d.error||'Não foi possível concluir.');return d;}
 function persist(){localStorage.setItem(cartStorageKey,JSON.stringify(state.cart));renderCartBadge();}
 function activeProducts(){return state.bootstrap?.products||[];}
+function menuCategoryOrder(){try{const value=JSON.parse(state.bootstrap?.settings?.menuCategoryOrder||'[]');return Array.isArray(value)?value:[];}catch{return [];}}
 function cartOptionsValid(item,product){
   if(!product||!Array.isArray(item.extras))return false;
   const allowed=product.extras||[];
@@ -134,8 +135,9 @@ function renderMenu(){
     tabs.classList.remove('hidden');
     tabs.innerHTML=[['all','Todos os itens'],['breakfast','Café regional'],['dinner','Sushi e jantar']].map(([id,label])=>`<button data-period-filter="${id}" role="tab" aria-selected="${state.periodFilter===id}" class="${state.periodFilter===id?'active':''}">${label}</button>`).join('');
   }else{state.periodFilter='all';tabs.classList.add('hidden');}
-  const scoped=products.filter(p=>!closed||state.periodFilter==='all'||p.period===state.periodFilter||p.period==='both').sort((a,b)=>Number(b.isCombo)-Number(a.isCombo));
-  const categories=['Todos',...new Set(scoped.map(p=>p.category))];
+  const preferred=menuCategoryOrder(),categoryRank=name=>{const index=preferred.indexOf(name);return index<0?preferred.length:index;};
+  const scoped=products.filter(p=>!closed||state.periodFilter==='all'||p.period===state.periodFilter||p.period==='both').sort((a,b)=>categoryRank(a.category)-categoryRank(b.category));
+  const categories=['Todos',...[...new Set(scoped.map(p=>p.category))].sort((a,b)=>categoryRank(a)-categoryRank(b))];
   if(!categories.includes(state.category))state.category='Todos';
   if(!categories.includes(state.sectionActiveCategory))state.sectionActiveCategory='Todos';
   const spotlight=$('#combo-spotlight'),featured=scoped.find(p=>p.isCombo&&p.popular);
@@ -144,7 +146,7 @@ function renderMenu(){
   $('#category-tabs').innerHTML=categories.map(c=>`<button class="${c===(sectionNavigation?state.sectionActiveCategory:state.category)?'active':''}" data-category="${esc(c)}" role="tab" aria-selected="${c===(sectionNavigation?state.sectionActiveCategory:state.category)}">${esc(c)}</button>`).join('');
   const filtered=scoped.filter(p=>(state.category==='Todos'||p.category===state.category)&&`${p.name} ${p.description}`.toLowerCase().includes(state.query));
   const grouped=closed&&state.periodFilter==='all'&&state.category==='Todos'&&!state.query;
-  const shown=sectionNavigation?[...filtered].sort((a,b)=>(grouped?({breakfast:0,dinner:1,both:2}[a.period]-{breakfast:0,dinner:1,both:2}[b.period]):0)||categories.indexOf(a.category)-categories.indexOf(b.category)):filtered;
+  const shown=grouped?[...filtered].sort((a,b)=>({dinner:0,both:1,breakfast:2}[a.period]-{dinner:0,both:1,breakfast:2}[b.period])||categoryRank(a.category)-categoryRank(b.category)):filtered;
   let lastGroup='',lastCategory='';
   $('#menu-grid').innerHTML=shown.map(p=>{
     const group=p.period==='breakfast'?'Café da manhã regional':p.period==='dinner'?'Sushi e jantar':'Todos os turnos';

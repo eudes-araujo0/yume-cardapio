@@ -2,13 +2,14 @@ import { neon } from '@neondatabase/serverless';
 import { randomBytes } from 'node:crypto';
 import { catalog } from '../catalog.js';
 import { TABLE_COUNT } from '../table-config.js';
+import { suggestedCategoryOrder } from '../menu-order.js';
 
 export const defaultSettings = {
   breakfastStart:'06:30',breakfastEnd:'09:30',holidayBreakfastStart:'07:00',holidayBreakfastEnd:'10:00',
   dinnerStart:'18:00',dinnerEnd:'23:00',periodOverride:'auto',openOrders:'true',
   deliveryFee:'700',freeDeliveryAbove:'12000',estimatedMinutes:'35',
   banner:'Sabores que encontram histórias.',printMode:'windows',printerName:'',receiptWidth:'80',
-  fiscalProvider:'',fiscalEnabled:'false',infinitePayHandle:'eudes-junior12'
+  fiscalProvider:'',fiscalEnabled:'false',infinitePayHandle:'eudes-junior12',menuCategoryOrder:JSON.stringify(suggestedCategoryOrder)
 };
 
 let client;

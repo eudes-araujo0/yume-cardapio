@@ -11,6 +11,7 @@ import { parseProductImage,productImagePath,validateProductPhotos } from '../pro
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
 import { TABLE_COUNT } from '../table-config.js';
+import { validCategoryOrder } from '../menu-order.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -170,7 +171,7 @@ async function publicRoutes(req,res,path,url){
       await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
       await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
     return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured:infinitePayReady(current.infinitePayHandle),
-      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto'},products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
+      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto',menuCategoryOrder:current.menuCategoryOrder},products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
   }
   if(req.method==='POST'&&path==='/api/coupon'){
     const input=await body(req),rows=await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[clean(input.code).toUpperCase()]);
@@ -601,7 +602,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,200,{printerName:current.printerName,receiptWidth:current.receiptWidth,available:printers.includes(current.printerName)});
   }
   if(req.method==='PUT'&&path==='/api/admin/settings'){
-    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle'];
+    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
     const proposed={...await settings()},entries=[];
     for(const key of allowed){
       if(!(key in input))continue;
@@ -611,6 +612,7 @@ async function adminRoutes(req,res,path,url){
       if(key==='printMode'&&!['simulation','windows'].includes(value))return fail(res,400,'Modo de impressão inválido.');
       if(key==='receiptWidth'&&!['58','80'].includes(value))return fail(res,400,'Largura inválida.');
       if(key==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(value.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
+      if(key==='menuCategoryOrder'&&!validCategoryOrder(value,(await query('SELECT DISTINCT category FROM products')).map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
       if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
       proposed[key]=key==='infinitePayHandle'?value.replace(/^\$/,''):value;entries.push([key,proposed[key]]);
     }
