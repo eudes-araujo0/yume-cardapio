@@ -1,9 +1,9 @@
 export const suggestedCategoryOrder = [
-  'Temakis','Temakis hot','Hot rolls','Uramakis','Hossomakis',
+  'Temakis','Temaki','Temakis hot','Hot rolls','Uramakis','Hossomakis',
   'Joy & niguiri','Sashimis','Pokes','Ceviche','Entradas','Combos promocionais',
-  'Jantar regional','Petiscos','Sopas','Pratos quentes',
-  'Bebidas','Cafés & bebidas',
-  'Cuscuz & regionais','Tapiocas','Sanduíches','Omeletes'
+  'Jantar regional','Petiscos','Sopas','Sopa','Pratos quentes',
+  'Cuscuz & regionais','Tapiocas','Sanduíches','Omeletes',
+  'Cafés & bebidas','Bebidas','Refrigerante','Água'
 ];
 
 export function validCategoryOrder(raw,categories){
