@@ -187,7 +187,6 @@ const allSettings = () => Object.fromEntries(db.prepare('SELECT key,value FROM s
 const saoTime = () => localStamp().time;
 const specialDates=()=>db.prepare('SELECT date,name,kind FROM special_dates ORDER BY date').all();
 const currentService=(s=allSettings())=>serviceAt(new Date(),s,specialDates());
-const currentPeriod=(s=allSettings())=>currentService(s).period;
 const virtualPrinter=name=>/^(fax|microsoft print to pdf|microsoft xps document writer|onenote(?: \(desktop\)| for windows 10)?)$/i.test(String(name||'').trim());
 const clean = v => String(v ?? '').trim();
 function json(res,status,body,extra={}) { const data=JSON.stringify(body); res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Content-Length':Buffer.byteLength(data),'Cache-Control':'no-store',...extra}); res.end(data); }
@@ -296,8 +295,8 @@ async function handle(req,res){
   if(req.method==='GET'&&p==='/api/bootstrap') return json(res,200,publicBootstrap());
   if(req.method==='POST'&&p==='/api/coupon'){const b=await body(req);const c=db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(clean(b.code).toUpperCase());return c?json(res,200,{code:c.code,percent:c.percent}):fail(res,404,'Cupom inválido ou inativo.');}
   if(req.method==='POST'&&p==='/api/orders'){
-    const b=await body(req),s=allSettings(),period=currentPeriod(s);
-    if(s.openOrders!=='true'||period==='closed') return fail(res,409,'O cardápio está fechado neste horário.');
+    const b=await body(req),s=allSettings(),service=currentService(s),period=service.period;
+    if(s.openOrders!=='true'||period==='closed') return fail(res,409,service.plan.sunday&&period==='closed'?'Aos domingos não recebemos pedidos. Consulte o cardápio e volte na próxima abertura.':'O cardápio está fechado neste horário.');
     const customer=clean(b.customer).slice(0,80),phone=clean(b.phone).replace(/\D/g,''),fulfillment=clean(b.fulfillment),address=clean(b.address).slice(0,180),reference=clean(b.reference).slice(0,100),payment=fulfillment==='table'?'Pagamento na mesa':clean(b.payment).slice(0,40),notes=clean(b.notes).slice(0,350);
     const tableMode=fulfillment==='table',tableNumber=Number(b.tableNumber),tableCode=clean(b.tableCode);
     if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');

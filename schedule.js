@@ -37,10 +37,22 @@ export function dayPlan(day, settings, specialDates=[]) {
   const holiday=holidayFor(day,specialDates);
   const sunday=new Date(`${day}T12:00:00Z`).getUTCDay()===0;
   const regularOverride=specialDates.some(x=>x.date===day&&x.kind==='regular');
-  const special=!regularOverride&&(!!holiday||sunday);
-  return {date:day,sunday,holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
+  const special=!regularOverride&&!!holiday;
+  return {date:day,sunday,closed:sunday,holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
     breakfastEnd:special?settings.holidayBreakfastEnd:settings.breakfastEnd,
     dinnerStart:settings.dinnerStart,dinnerEnd:settings.dinnerEnd};
+}
+function nextOpenDay(day,settings,specialDates){
+  for(let offset=1;offset<=7;offset++){
+    const plan=dayPlan(shiftDay(day,offset),settings,specialDates);
+    if(!plan.closed)return {plan,offset};
+  }
+  throw new Error('Nenhum dia de atendimento encontrado.');
+}
+function nextDayLabel({plan,offset},capital=false){
+  if(offset===1)return capital?'Amanhã':'amanhã';
+  const weekday=new Intl.DateTimeFormat('pt-BR',{weekday:'long',timeZone:'UTC'}).format(new Date(`${plan.date}T12:00:00Z`));
+  return `${capital?'Na':'na'} ${weekday}`;
 }
 export function localStamp(date=new Date()) {
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
@@ -49,22 +61,22 @@ export function localStamp(date=new Date()) {
 export function serviceAt(date,settings,specialDates=[]) {
   const local=localStamp(date),plan=dayPlan(local.date,settings,specialDates);
   const t=local.time;
-  let period=t>=plan.breakfastStart&&t<plan.breakfastEnd?'breakfast':t>=plan.dinnerStart&&t<plan.dinnerEnd?'dinner':'closed';
+  let period=plan.closed?'closed':t>=plan.breakfastStart&&t<plan.breakfastEnd?'breakfast':t>=plan.dinnerStart&&t<plan.dinnerEnd?'dinner':'closed';
   if(settings.periodOverride!=='auto')period=settings.periodOverride;
   const browsePeriod=period==='closed'?'all':period;
+  const next=nextOpenDay(local.date,settings,specialDates);
   let nextOpening='';
   if(period==='closed') {
-    if(t<plan.breakfastStart)nextOpening=`Hoje às ${plan.breakfastStart} · café da manhã`;
-    else if(t<plan.dinnerStart)nextOpening=`Hoje às ${plan.dinnerStart} · sushi e jantar`;
-    else {const next=dayPlan(shiftDay(local.date,1),settings,specialDates);nextOpening=`Amanhã às ${next.breakfastStart} · café da manhã`;}
+    if(!plan.closed&&t<plan.breakfastStart)nextOpening=`Hoje às ${plan.breakfastStart} · café da manhã`;
+    else if(!plan.closed&&t<plan.dinnerStart)nextOpening=`Hoje às ${plan.dinnerStart} · sushi e jantar`;
+    else nextOpening=`${nextDayLabel(next,true)} às ${next.plan.breakfastStart} · café da manhã`;
   }
-  const tomorrow=dayPlan(shiftDay(local.date,1),settings,specialDates);
   const nextOpeningByPeriod={
-    breakfast:t<plan.breakfastStart?`hoje às ${plan.breakfastStart}`:`amanhã às ${tomorrow.breakfastStart}`,
-    dinner:t<plan.dinnerStart?`hoje às ${plan.dinnerStart}`:`amanhã às ${tomorrow.dinnerStart}`
+    breakfast:!plan.closed&&t<plan.breakfastStart?`hoje às ${plan.breakfastStart}`:`${nextDayLabel(next)} às ${next.plan.breakfastStart}`,
+    dinner:!plan.closed&&t<plan.dinnerStart?`hoje às ${plan.dinnerStart}`:`${nextDayLabel(next)} às ${next.plan.dinnerStart}`
   };
   const nowSeconds=Number(t.slice(0,2))*3600+Number(t.slice(3))*60+local.second;
-  const boundaries=[plan.breakfastStart,plan.breakfastEnd,plan.dinnerStart,plan.dinnerEnd].map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
+  const boundaries=(plan.closed?[]:[plan.breakfastStart,plan.breakfastEnd,plan.dinnerStart,plan.dinnerEnd]).map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
   const nextTransitionMs=(Math.min(...boundaries,86400)-nowSeconds)*1000+150;
   return {period,browsePeriod,plan,localTime:t,localDate:local.date,nextOpening,nextOpeningByPeriod,nextTransitionMs,acceptingOrders:period!=='closed'&&settings.openOrders==='true'};
 }
