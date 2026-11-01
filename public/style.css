@@ -318,13 +318,18 @@
 .revenue-bar small{font-size:9px;color:#889187;align-self:end}
 @media(max-width:800px){.revenue-summary{grid-template-columns:1fr}.revenue-period-cards{gap:7px}.revenue-period-card{padding:12px}.revenue-period-card strong{font-size:18px}.revenue-controls{align-items:stretch;flex-direction:column}}
 @media(min-width:761px){.photo-editor-actions{position:sticky;bottom:-24px;z-index:2;background:#fffdf8;padding-bottom:12px}}
-/* Keep every category visible on compact desktop screens. Mobile keeps its swipeable tabs. */
+/* Keep the desktop category navigation compact while exposing its full list. */
 @media(min-width:761px){
-  .menu-page .menu-toolbar{align-items:start}
-  .menu-page .category-tabs{flex-wrap:wrap;overflow:visible;row-gap:8px;padding-bottom:0}
+  .menu-page .menu-toolbar{grid-template-columns:minmax(0,1fr) minmax(190px,240px);align-items:center;gap:16px}
+  .menu-page .category-nav{display:flex;align-items:center;gap:7px;min-width:0}
+  .menu-page .category-tabs{flex:1;min-width:0;overflow-x:auto;flex-wrap:nowrap;padding:0;scroll-behavior:smooth;overscroll-behavior-x:contain}
+  .menu-page .category-arrow{flex:none;width:34px;height:34px;border:1px solid #d9ddd5;border-radius:50%;background:#fff;color:#24362b;font-size:22px;line-height:1;cursor:pointer}
+  .menu-page .category-arrow:hover:not(:disabled){border-color:#24362b;background:#24362b;color:#fff}
+  .menu-page .category-arrow:disabled{opacity:.4;cursor:default}
+  .menu-page .category-nav:not(.has-overflow) .category-arrow{display:none}
+  .menu-page .menu-search{margin:0;min-height:38px}
 }
-@media(min-width:761px) and (max-width:1100px){
-  .menu-page .menu-toolbar{grid-template-columns:minmax(0,1fr);gap:12px}
-  .menu-page .menu-search{grid-row:1;justify-self:end;width:min(100%,300px);margin:0}
-  .menu-page .category-tabs{grid-row:2}
+@media(max-width:760px){
+  .menu-page .category-nav{width:100%;min-width:0}
+  .menu-page .category-arrow{display:none}
 }
