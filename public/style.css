@@ -333,7 +333,7 @@
   .menu-page .category-nav{width:100%;min-width:0}
   .menu-page .category-arrow{display:none}
 }
-.payment-guidance{width:min(450px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:0;border:1px solid #dedbd2;background:#fffdf8;color:var(--ink);box-shadow:0 28px 80px #11181255;overflow:auto}
+.payment-guidance{width:min(450px,calc(100vw - 28px));max-height:calc(100dvh - 28px);margin:auto;padding:0;border:1px solid #dedbd2;background:#fffdf8;color:var(--ink);box-shadow:0 28px 80px #11181255;overflow:auto}
 .payment-guidance::backdrop{background:#111812b3;backdrop-filter:blur(5px)}
 .payment-guidance-content{padding:clamp(24px,6vw,38px)}
 .payment-guidance h3{font:500 31px/1.12 var(--serif);margin:13px 0 19px}
@@ -341,10 +341,6 @@
 .payment-guidance p strong{color:var(--ink)}
 .payment-guidance-actions{display:grid;gap:10px;margin-top:27px}
 .payment-guidance-actions .btn{width:100%;min-height:47px;justify-content:center;text-align:center}
-.pending-payment-banner{position:fixed;left:24px;bottom:24px;z-index:70;width:min(350px,calc(100vw - 48px));padding:22px;background:#fffdf8;border:1px solid #e5dfd3;box-shadow:0 18px 55px #101a1640;color:var(--ink)}
-.pending-payment-banner .eyebrow{font-size:9px;letter-spacing:.15em}
-.pending-payment-banner strong{display:block;font:500 23px/1.15 var(--serif);margin:9px 24px 6px 0}
-.pending-payment-banner p{font-size:11px;line-height:1.5;color:#6c7469;margin:0 0 15px}
-.pending-payment-banner .pending-payment-action{width:100%;min-height:42px;justify-content:center;font-size:10px;text-align:center}
-.pending-payment-close{position:absolute;right:13px;top:11px;border:0;background:none;color:#6c7469;font-size:24px;line-height:1;cursor:pointer}
-@media(max-width:760px){.pending-payment-banner{left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom,0px));width:auto;padding:17px}.pending-payment-banner strong{font-size:21px}}
+.pending-payment-dialog .payment-guidance-content{position:relative}
+.pending-payment-dialog h3{padding-right:18px}
+.pending-payment-close{position:absolute;right:16px;top:15px;border:0;background:none;color:#6c7469;font-size:24px;line-height:1;cursor:pointer}

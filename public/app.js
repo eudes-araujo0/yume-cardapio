@@ -270,7 +270,7 @@ function confirmInfinitePayGuidance(){
   const dialog=document.createElement('dialog');
   dialog.className='payment-guidance';
   dialog.setAttribute('aria-labelledby','payment-guidance-title');
-  dialog.innerHTML=`<div class="payment-guidance-content"><span class="eyebrow dark-eyebrow">ANTES DE PAGAR</span><h3 id="payment-guidance-title">Confirme pelo seu celular</h3><p>A InfinitePay pode pedir um código de segurança enviado por <strong>WhatsApp</strong> para o número informado no pedido.</p><p>Se ele não chegar, escolha <strong>“Enviar via SMS”</strong> na tela de pagamento. Confira se o celular cadastrado está correto e digite o código somente na página da InfinitePay.</p><div class="payment-guidance-actions"><button type="button" class="btn btn-outline" data-guidance-back>Voltar e conferir</button><button type="button" class="btn btn-primary" data-guidance-continue>Entendi, ir para pagamento →</button></div></div>`;
+  dialog.innerHTML=`<div class="payment-guidance-content"><span class="eyebrow dark-eyebrow">ANTES DE PAGAR</span><h3 id="payment-guidance-title">Confirme pelo seu celular</h3><p><strong>Esta é uma medida de segurança da InfinitePay, intermediadora do pagamento.</strong> Ela pode pedir um código enviado por WhatsApp para o número informado no pedido.</p><p>Se ele não chegar, escolha <strong>“Enviar via SMS”</strong> na tela de pagamento. Confira se o celular cadastrado está correto e digite o código somente na página da InfinitePay.</p><div class="payment-guidance-actions"><button type="button" class="btn btn-outline" data-guidance-back>Voltar e conferir</button><button type="button" class="btn btn-primary" data-guidance-continue>Entendi, ir para pagamento →</button></div></div>`;
   document.body.append(dialog);
   return new Promise(resolve=>{
     let settled=false;
@@ -303,25 +303,37 @@ async function submitOrder(e){
   }catch(err){$('#checkout-error').textContent=err.message;submit.disabled=false;}
 }
 function recentOrders(){try{return JSON.parse(localStorage.getItem('yume_orders')||'[]');}catch{return []}}
-let pendingPayment=null,pendingPaymentCheck=false,pendingDismissedId=null;
+let pendingPayment=null,pendingPaymentCheck=false,pendingDismissedId=null,pendingPaymentPromptBusy=false;
 function pendingPaymentCandidate(){try{return JSON.parse(localStorage.getItem('yume_pending_payment')||'null')||recentOrders()[0]||null;}catch{return recentOrders()[0]||null;}}
+function removePendingPaymentDialog(){
+  const dialog=document.querySelector('#pending-payment-dialog');
+  if(dialog?.open)dialog.close();
+  dialog?.remove();
+}
 function syncPendingPayment(order,token){
   if(order.payment!=='InfinitePay')return;
   const stored=pendingPaymentCandidate();
   if(order.payment_status==='pending'&&order.status==='awaiting_payment')localStorage.setItem('yume_pending_payment',JSON.stringify({id:order.id,token,code:order.code}));
-  else if(stored&&Number(stored.id)===Number(order.id)){localStorage.removeItem('yume_pending_payment');pendingPayment=null;document.querySelector('#pending-payment-banner')?.remove();}
+  else if(stored&&Number(stored.id)===Number(order.id)){localStorage.removeItem('yume_pending_payment');pendingPayment=null;removePendingPaymentDialog();}
 }
 function renderPendingPayment(){
-  const existing=document.querySelector('#pending-payment-banner');
-  if(!pendingPayment||pendingDismissedId===pendingPayment.id){existing?.remove();return;}
+  const existing=document.querySelector('#pending-payment-dialog');
+  if(!pendingPayment||pendingDismissedId===pendingPayment.id){removePendingPaymentDialog();return;}
+  if(pendingPaymentPromptBusy)return;
   if(existing?.dataset.orderId===String(pendingPayment.id))return;
-  existing?.remove();
-  const banner=document.createElement('aside');banner.id='pending-payment-banner';banner.className='pending-payment-banner';banner.setAttribute('aria-label','Pagamento pendente');
-  banner.dataset.orderId=String(pendingPayment.id);
-  banner.innerHTML=`<button type="button" class="pending-payment-close" aria-label="Dispensar aviso">×</button><span class="eyebrow dark-eyebrow">PAGAMENTO PENDENTE</span><strong>Seu pedido ${esc(pendingPayment.code)} está esperando você.</strong><p>Retome o pagamento antes de o prazo de 10 minutos terminar.</p><button type="button" class="btn btn-primary pending-payment-action">Retomar último pedido pendente →</button>`;
-  banner.querySelector('.pending-payment-close').onclick=()=>{pendingDismissedId=pendingPayment.id;banner.remove();};
-  banner.querySelector('.pending-payment-action').onclick=resumePendingPayment;
-  document.body.append(banner);
+  removePendingPaymentDialog();
+  const dialog=document.createElement('dialog');dialog.id='pending-payment-dialog';dialog.className='payment-guidance pending-payment-dialog';dialog.setAttribute('aria-labelledby','pending-payment-title');
+  const orderId=pendingPayment.id;
+  dialog.dataset.orderId=String(orderId);
+  dialog.innerHTML=`<div class="payment-guidance-content"><button type="button" class="pending-payment-close" aria-label="Fechar aviso">×</button><span class="eyebrow dark-eyebrow">PAGAMENTO PENDENTE</span><h3 id="pending-payment-title">Seu pedido ${esc(pendingPayment.code)} está esperando você.</h3><p>O pagamento ainda não foi concluído. Retome seu pedido antes de o prazo de 10 minutos terminar.</p><div class="payment-guidance-actions"><button type="button" class="btn btn-primary pending-payment-action">Retomar último pedido pendente →</button><button type="button" class="btn btn-outline pending-payment-later">Continuar no cardápio</button></div></div>`;
+  const dismiss=()=>{pendingDismissedId=orderId;removePendingPaymentDialog();};
+  dialog.querySelector('.pending-payment-close').onclick=dismiss;
+  dialog.querySelector('.pending-payment-later').onclick=dismiss;
+  dialog.querySelector('.pending-payment-action').onclick=()=>{removePendingPaymentDialog();resumePendingPayment();};
+  dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
+  dialog.addEventListener('click',event=>{if(event.target===dialog)dismiss();});
+  document.body.append(dialog);
+  dialog.showModal();
 }
 async function refreshPendingPayment(){
   if(tableMode||pendingPaymentCheck||new URLSearchParams(location.search).has('pedido'))return;
@@ -332,19 +344,20 @@ async function refreshPendingPayment(){
     syncPendingPayment(data.order,candidate.token);
     pendingPayment=data.order.payment==='InfinitePay'&&data.order.payment_status==='pending'&&data.order.status==='awaiting_payment'?{id:data.order.id,token:candidate.token,code:data.order.code}:null;
     renderPendingPayment();
-  }catch{pendingPayment=null;document.querySelector('#pending-payment-banner')?.remove();}
+  }catch{pendingPayment=null;removePendingPaymentDialog();}
   finally{pendingPaymentCheck=false;}
 }
 async function resumePendingPayment(){
   const pending=pendingPayment;if(!pending)return;
-  if(!await confirmInfinitePayGuidance())return;
-  const button=document.querySelector('.pending-payment-action');if(button)button.disabled=true;
+  pendingPaymentPromptBusy=true;
+  let redirecting=false;
   try{
+    if(!await confirmInfinitePayGuidance())return;
     const result=await api(`/api/orders/${pending.id}/pay`,{method:'POST',body:JSON.stringify({token:pending.token})});
-    if(result.paymentUrl){location.href=result.paymentUrl;return;}
+    if(result.paymentUrl){redirecting=true;location.href=result.paymentUrl;return;}
     await refreshPendingPayment();toast('Pagamento já confirmado.');
   }catch(error){toast(error.message);await refreshPendingPayment();}
-  finally{if(button?.isConnected)button.disabled=false;}
+  finally{pendingPaymentPromptBusy=false;if(!redirecting&&pendingPayment)renderPendingPayment();}
 }
 async function resumeTrackedPayment(){
   const tracked=state.track;if(!tracked||!await confirmInfinitePayGuidance())return;
