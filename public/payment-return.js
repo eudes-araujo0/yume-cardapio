@@ -19,12 +19,13 @@ async function verifyWhenPossible(){
 function render(order){
   const paid=order.payment_status==='paid'||order.payment_status==='demo_paid';
   const cancelled=order.status==='cancelled';
+  const expired=order.payment_status==='expired';
   const symbol=$('#status-symbol');
   symbol.className=`status-symbol ${cancelled?'warning':paid?'approved':''}`;
   symbol.innerHTML=cancelled?'!':paid?'✓':'<span class="spinner"></span>';
-  $('#status-label').textContent=cancelled?'PEDIDO CANCELADO':paid?'PAGAMENTO APROVADO':'CONFIRMANDO PAGAMENTO';
-  $('#headline').innerHTML=cancelled?'Seu pedido foi<br><em>cancelado.</em>':paid?'Pagamento aprovado.<br><em>Agora é com a gente.</em>':'Estamos confirmando<br><em>seu pagamento.</em>';
-  $('#intro-text').textContent=cancelled?'Se precisar de ajuda, fale com a equipe da Yume.':paid?'Seu pedido já está no fluxo da cozinha. Acompanhe cada etapa abaixo.':'A confirmação pode levar alguns instantes. Esta página será atualizada automaticamente.';
+  $('#status-label').textContent=expired?'PRAZO DO PAGAMENTO ENCERRADO':cancelled?'PEDIDO CANCELADO':paid?'PAGAMENTO APROVADO':'CONFIRMANDO PAGAMENTO';
+  $('#headline').innerHTML=expired?'O prazo deste pedido<br><em>terminou.</em>':cancelled?'Seu pedido foi<br><em>cancelado.</em>':paid?'Pagamento aprovado.<br><em>Agora é com a gente.</em>':'Estamos confirmando<br><em>seu pagamento.</em>';
+  $('#intro-text').textContent=expired?'Não recebemos a confirmação em 10 minutos. Faça um novo pedido. Se você pagou, aguarde a confirmação automática ou fale com a equipe da Yume.':cancelled?'Se precisar de ajuda, fale com a equipe da Yume.':paid?'Seu pedido já está no fluxo da cozinha. Acompanhe cada etapa abaixo.':'A confirmação pode levar alguns instantes. Esta página será atualizada automaticamente.';
   $('#order-reference').textContent=`Pedido ${order.code} · ${order.fulfillment==='delivery'?'Entrega':order.fulfillment==='table'?'Mesa '+String(order.table_number).padStart(2,'0'):'Retirada'}`;
   const stages=order.fulfillment==='delivery'?[['paid','Pagamento confirmado'],['preparing','Em preparo na cozinha'],['on_the_way','A caminho'],['delivered','Entregue']]:[['paid','Pagamento confirmado'],['preparing','Em preparo na cozinha'],['ready',order.fulfillment==='table'?'Pronto para servir':'Pronto para retirada'],['delivered',order.fulfillment==='table'?'Servido':'Retirado']];
   const statusRank={awaiting_payment:0,received:0,preparing:1,ready:2,on_the_way:2,delivered:3};

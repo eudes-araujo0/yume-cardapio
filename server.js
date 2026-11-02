@@ -6,7 +6,7 @@ import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
-import { infinitePayReady, createInfinitePayLink, verifyInfinitePay } from './payments.js';
+import { infinitePayReady, createInfinitePayLink, verifyInfinitePay, ONLINE_PAYMENT_EXPIRY_MS } from './payments.js';
 import { buildReceipt, buildTableBill, receiptText, sampleOrder } from './receipt.js';
 import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
@@ -208,14 +208,25 @@ function tableHistory(){return db.prepare("SELECT s.*,COUNT(o.id) AS order_count
 function kitchenStatus(orderId) { const job=db.prepare("SELECT status,printed_at FROM print_jobs WHERE order_id=? AND kind='pedido' ORDER BY id DESC LIMIT 1").get(orderId); return job?{status:job.status,sentAt:job.printed_at||''}:{status:'not_queued',sentAt:''}; }
 function latestOrders() {return db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 100').all().map(o=>({...orderOut(o,true),kitchen:kitchenStatus(o.id)}));}
 function dashboardOrderGroups(today) {const orders=latestOrders();const window=db.prepare('SELECT * FROM orders WHERE created_at>=? ORDER BY id DESC').all(orderWindowStart(today)).map(o=>({...orderOut(o,true),kitchen:kitchenStatus(o.id)}));const groups=splitOrdersByLocalDay(window,today);return {orders,todayFinancialOrders:groups.todayOrders,todayOrders:groups.todayOrders.filter(o=>!o.panel_hidden_at),archiveOrders:groups.archiveOrders.filter(o=>!o.panel_hidden_at)};}
+function liveOrderGroups(today,includeArchive){
+  const start=includeArchive?orderWindowStart(today):`${today}T00:00:00.000Z`;
+  const rows=db.prepare('SELECT * FROM orders WHERE created_at>=? ORDER BY id DESC').all(start);
+  const groups=splitOrdersByLocalDay(rows.map(o=>({...orderOut(o,true),kitchen:kitchenStatus(o.id)})),today);
+  return {todayFinancialOrders:groups.todayOrders,todayOrders:groups.todayOrders.filter(o=>!o.panel_hidden_at),...(includeArchive?{archiveOrders:groups.archiveOrders.filter(o=>!o.panel_hidden_at)}:{})};
+}
 function finalizeDueDeliveries(){
   const due=db.prepare("SELECT id FROM orders WHERE status='on_the_way' AND fulfillment='delivery' AND dispatched_at<>'' AND dispatched_at<=?").all(new Date(Date.now()-180000).toISOString());
   const finish=db.prepare("UPDATE orders SET status='delivered',updated_at=? WHERE id=? AND status='on_the_way'");
   for(const order of due){if(finish.run(now(),order.id).changes)event(order.id,'auto_delivered','Entrega concluída automaticamente após 3 minutos.');}
 }
+function expirePendingPayments(){
+  const stamp=now(),cutoff=new Date(Date.now()-ONLINE_PAYMENT_EXPIRY_MS).toISOString();
+  const expired=db.prepare("UPDATE orders SET status='cancelled',payment_status='expired',panel_hidden_at=?,updated_at=? WHERE payment='InfinitePay' AND payment_status='pending' AND created_at<=? RETURNING id").all(stamp,stamp,cutoff);
+  for(const order of expired)event(order.id,'payment_expired','Pagamento online não confirmado em 10 minutos.');
+}
 function enqueuePrint(orderId,kind='pedido') { const r=db.prepare('INSERT INTO print_jobs (order_id,kind,status,created_at) VALUES (?,?,?,?)').run(orderId,kind,'pending',now()); event(orderId,'print_queued',kind); queueMicrotask(processPrintQueue); return Number(r.lastInsertRowid); }
 function markPaymentPaid(order,transactionNsu,slug){
-  const updated=db.prepare("UPDATE orders SET payment_status='paid',status='preparing',transaction_nsu=?,payment_slug=?,updated_at=? WHERE id=? AND payment_status='pending'").run(transactionNsu,slug,now(),order.id);
+  const updated=db.prepare("UPDATE orders SET payment_status='paid',status='preparing',panel_hidden_at='',transaction_nsu=?,payment_slug=?,updated_at=? WHERE id=? AND payment_status IN ('pending','expired')").run(transactionNsu,slug,now(),order.id);
   if(!updated.changes)return;
   event(order.id,'payment_paid','Pagamento InfinitePay confirmado.');enqueuePrint(order.id);
 }
@@ -275,12 +286,14 @@ async function processPrintQueue(){
 }
 setInterval(processPrintQueue,5000).unref();
 setInterval(finalizeDueDeliveries,5000).unref();
+setInterval(expirePendingPayments,30000).unref();
 queueMicrotask(processPrintQueue);
 function serveFile(res,file){ const full=path.normalize(path.join(publicDir,file)); if(!full.startsWith(publicDir+path.sep)) return fail(res,403,'Acesso negado.'); try {const ext=path.extname(full).toLowerCase();const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.ico':'image/x-icon'}[ext]||'application/octet-stream'; const stat=fs.statSync(full);res.writeHead(200,{'Content-Type':mime,'Content-Length':stat.size,'Cache-Control':['.png','.jpg','.jpeg'].includes(ext)?'public, max-age=86400':'no-cache'});fs.createReadStream(full).pipe(res);}catch{fail(res,404,'Arquivo não encontrado.');}}
 function exportCsv(){const orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all();const fields=['id','created_at','customer','phone','fulfillment','status','payment','subtotal','discount','delivery_fee','total','coupon'];return '\ufeff'+fields.join(';')+'\r\n'+orders.map(o=>fields.map(k=>'"'+String(o[k]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');}
 async function handle(req,res){
   finalizeDueDeliveries();
   const url=new URL(req.url,'http://localhost'); const p=url.pathname;
+  if((req.method==='GET'&&(/^\/api\/orders\/\d+$/.test(p)||p==='/api/admin/dashboard'||p==='/api/admin/dashboard/live'))||(req.method==='POST'&&/^\/api\/orders\/\d+\/pay$/.test(p)))expirePendingPayments();
   const tablePath=p.match(/^\/api\/tables\/(\d+)$/);
   const imagePath=p.match(/^\/api\/images\/([a-f0-9]{32})$/);
   if(req.method==='GET'&&imagePath){const image=db.prepare('SELECT mime,data FROM product_images WHERE id=?').get(imagePath[1]);if(!image)return fail(res,404,'Imagem não encontrada.');const bytes=Buffer.from(image.data,'base64');res.writeHead(200,{'Content-Type':image.mime,'Content-Length':bytes.length,'Cache-Control':'public, max-age=31536000, immutable'});return res.end(bytes);}
@@ -341,7 +354,7 @@ async function handle(req,res){
   const publicOrder=p.match(/^\/api\/orders\/(\d+)$/);
   if(req.method==='GET'&&publicOrder){const o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(publicOrder[1]));if(!o||o.token!==url.searchParams.get('token'))return fail(res,404,'Pedido não encontrado.');return json(res,200,{order:{...orderOut(o),kitchen:kitchenStatus(o.id)},events:db.prepare('SELECT event,created_at FROM events WHERE order_id=? ORDER BY id').all(o.id)});}
   const payAgain=p.match(/^\/api\/orders\/(\d+)\/pay$/);
-  if(req.method==='POST'&&payAgain){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(payAgain[1]));if(!o||o.token!==b.token||!['InfinitePay','InfinitePay Demo'].includes(o.payment))return fail(res,404,'Pedido não encontrado.');if(['paid','demo_paid'].includes(o.payment_status))return json(res,200,{paid:true});if(o.payment==='InfinitePay Demo')return json(res,200,{paymentUrl:`/pagamento-demo?pedido=${o.id}&chave=${o.token}`});if(o.payment_url)return json(res,200,{paymentUrl:o.payment_url});try{const link=await createInfinitePayLink(orderOut(o,true),allSettings().infinitePayHandle);db.prepare('UPDATE orders SET payment_url=? WHERE id=?').run(link.url,o.id);event(o.id,'payment_link','Link InfinitePay criado.');return json(res,200,{paymentUrl:link.url});}catch(e){return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}}
+  if(req.method==='POST'&&payAgain){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(payAgain[1]));if(!o||o.token!==b.token||!['InfinitePay','InfinitePay Demo'].includes(o.payment))return fail(res,404,'Pedido não encontrado.');if(['paid','demo_paid'].includes(o.payment_status))return json(res,200,{paid:true});if(o.payment==='InfinitePay Demo')return json(res,200,{paymentUrl:`/pagamento-demo?pedido=${o.id}&chave=${o.token}`});if(o.payment_status==='expired')return fail(res,409,'O prazo de 10 minutos deste pedido terminou. Faça um novo pedido.');if(o.payment_url)return json(res,200,{paymentUrl:o.payment_url});try{const link=await createInfinitePayLink(orderOut(o,true),allSettings().infinitePayHandle);db.prepare('UPDATE orders SET payment_url=? WHERE id=?').run(link.url,o.id);event(o.id,'payment_link','Link InfinitePay criado.');return json(res,200,{paymentUrl:link.url});}catch(e){return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}}
   if(req.method==='POST'&&p==='/api/payments/demo/confirm'){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(b.id));if(!o||o.token!==b.token||o.payment!=='InfinitePay Demo')return fail(res,404,'Pedido não encontrado.');if(o.payment_status!=='demo_paid'){db.prepare("UPDATE orders SET payment_status='demo_paid',status='preparing',updated_at=? WHERE id=?").run(now(),o.id);event(o.id,'payment_demo_paid','Pagamento simulado aprovado. Sem cobrança real.');enqueuePrint(o.id);}return json(res,200,{ok:true});}
   if(req.method==='POST'&&p==='/api/payments/verify'){const b=await body(req),o=db.prepare('SELECT * FROM orders WHERE id=?').get(Number(b.id));if(!o||o.token!==b.token||o.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');try{const result=await verifyInfinitePay(o,clean(b.transaction_nsu),clean(b.slug),allSettings().infinitePayHandle);if(result.paid)markPaymentPaid(o,clean(b.transaction_nsu),clean(b.slug));return json(res,200,{paid:result.paid});}catch{return fail(res,502,'Não foi possível verificar o pagamento agora.');}}
   if(req.method==='POST'&&p==='/api/payments/infinitepay/webhook'){const b=await body(req),nsu=clean(b.order_nsu||b.data?.order_nsu),transaction=clean(b.transaction_nsu||b.data?.transaction_nsu),slug=clean(b.slug||b.invoice_slug||b.data?.slug||b.data?.invoice_slug);const o=db.prepare('SELECT * FROM orders WHERE payment_nsu=?').get(nsu);if(!o||o.payment!=='InfinitePay')return fail(res,404,'Pedido não encontrado.');try{const result=await verifyInfinitePay(o,transaction,slug,allSettings().infinitePayHandle);if(result.paid)markPaymentPaid(o,transaction,slug);return json(res,200,{ok:true});}catch{return fail(res,400,'Pagamento não verificado.');}}
@@ -385,6 +398,26 @@ async function handle(req,res){
     if(req.method==='POST'&&tablePay){const b=await body(req),method=clean(b.method);if(!['Dinheiro','Pix','Cartão'].includes(method))return fail(res,400,'Escolha Dinheiro, Pix ou Cartão.');const result=db.prepare("UPDATE table_sessions SET status='paid',paid_at=?,payment_method=? WHERE id=? AND status='billing'").run(now(),method,Number(tablePay[1]));return result.changes?json(res,200,{ok:true}):fail(res,409,'Feche a conta antes de registrar o pagamento.');}
     const tableReprint=p.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/reprint$/);
     if(req.method==='POST'&&tableReprint){const id=Number(tableReprint[1]),session=db.prepare('SELECT status FROM table_sessions WHERE id=?').get(id);if(!session||session.status==='open')return fail(res,409,'Feche a conta antes de reimprimir.');const job=db.prepare("INSERT INTO print_jobs(order_id,table_session_id,kind,status,created_at) VALUES(NULL,?,'reimpressao_conta','pending',?)").run(id,now());queueMicrotask(processPrintQueue);return json(res,201,{jobId:Number(job.lastInsertRowid)});}
+    if(req.method==='GET'&&p==='/api/admin/dashboard/live'){
+      const view=clean(url.searchParams.get('view'));
+      if(!['overview','orders_online','orders_in_person','orders_archive','tables','printing','products','combos','schedule','revenue','coupons','reports','payments','fiscal'].includes(view))return fail(res,400,'Seção inválida.');
+      const today=localStamp().date,groups=liveOrderGroups(today,view==='orders_archive');
+      const accepted=groups.todayFinancialOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status));
+      const revenue=accepted.reduce((sum,o)=>sum+o.total,0);
+      const live={todayOrders:groups.todayOrders,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length},localDate:today};
+      if(view==='orders_archive')live.archiveOrders=groups.archiveOrders;
+      if(['orders_in_person','tables'].includes(view))live.tables=tableDashboard(req);
+      if(['printing','tables'].includes(view))live.jobs=db.prepare('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80').all();
+      if(view==='tables')live.tableHistory=tableHistory();
+      if(['reports','payments'].includes(view))live.orders=latestOrders();
+      if(view==='payments'){live.tableHistory=tableHistory();live.payment={infinitePayConfigured:infinitePayReady(allSettings().infinitePayHandle)};}
+      if(['overview','printing','tables'].includes(view)){
+        const jobs=live.jobs||db.prepare('SELECT status FROM print_jobs ORDER BY id DESC LIMIT 80').all();
+        live.metrics.printErrors=jobs.filter(job=>job.status==='error').length;
+      }
+      const service=currentService();live.period=service.period;live.localTime=service.localTime;
+      return json(res,200,live);
+    }
     if(req.method==='GET'&&p==='/api/admin/dashboard'){
       const today=localStamp().date,{orders,todayOrders,archiveOrders,todayFinancialOrders}=dashboardOrderGroups(today);const accepted=todayFinancialOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status));const revenue=accepted.reduce((n,o)=>n+o.total,0);const count=accepted.length;const jobs=db.prepare('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80').all();const service=currentService();const settings=allSettings();return json(res,200,{orders,todayOrders,archiveOrders,products:catalogOut(db.prepare('SELECT * FROM products ORDER BY active DESC,period,category,id').all()),settings,specialDates:specialDates(),calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),settings,specialDates()),payment:{infinitePayConfigured:infinitePayReady(settings.infinitePayHandle)},appDownloadAvailable:fs.existsSync(appInstaller),coupons:db.prepare('SELECT * FROM coupons ORDER BY code').all(),jobs,tables:tableDashboard(req),tableHistory:tableHistory(),metrics:{todayOrders:count,revenue,average:count?Math.round(revenue/count):0,active:todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,printErrors:jobs.filter(j=>j.status==='error').length},period:service.period,localTime:service.localTime,localDate:service.localDate});
     }

@@ -9,7 +9,8 @@ process.env.PUBLIC_BASE_URL='https://www.yumeculinariaoriental.com.br';
 const {setTestClient,query}=await import('../cloud/db.js');
 const {default:handle}=await import('../cloud/api.js');
 const pg=new PGlite();
-setTestClient({query:async(sql,params=[])=> (await pg.query(sql,params)).rows});
+const observedQueries=[];
+setTestClient({query:async(sql,params=[])=>{observedQueries.push(sql);return (await pg.query(sql,params)).rows;}});
 const preservedTableCode='f'.repeat(48);
 await pg.query('CREATE TABLE table_codes (table_number INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE)');
 await pg.query('INSERT INTO table_codes(table_number,token) VALUES(1,$1)',[preservedTableCode]);
@@ -90,6 +91,20 @@ const testDashboard=(await request('GET','/api/admin/dashboard',undefined,cookie
 assert.equal(testDashboard.orders.length,0);
 assert.equal(testDashboard.jobs[0].status,'printed');
 assert.equal(testDashboard.jobs[0].kind,'teste');
+observedQueries.length=0;
+response=await request('GET','/api/admin/dashboard/live?view=orders_online',undefined,cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.deepEqual(response.result.todayOrders,[]);
+assert.equal(response.result.products,undefined);
+assert.equal(response.result.calendar,undefined);
+assert.equal(response.result.jobs,undefined);
+assert.equal(response.result.metrics.todayOrders,0);
+assert.ok(!observedQueries.some(sql=>/FROM products|FROM coupons|FROM table_sessions|FROM print_jobs j/i.test(sql)),'Atualização de pedidos não deve consultar catálogo, mesas nem histórico de impressão');
+response=await request('GET','/api/admin/dashboard/live?view=printing',undefined,cookie);
+assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal(response.result.jobs[0].kind,'teste');
+assert.equal(response.result.products,undefined);
+assert.equal((await request('GET','/api/admin/dashboard/live?view=orders_online')).status,401);
 
 for(const [period,expected] of [['breakfast','breakfast'],['dinner','dinner'],['closed','all']]){
   response=await request('PUT','/api/admin/settings',{periodOverride:period},cookie);
@@ -395,5 +410,19 @@ await query("INSERT INTO events(order_id,event,detail,created_at) VALUES($1,'pay
 const onlineRevenue=(await request('GET',`/api/admin/revenue?date=${revenueDate}`,undefined,cookie)).result;
 assert.equal(onlineRevenue.day.entries.filter(entry=>entry.id===String(id)&&entry.source==='online').length,1);
 assert.equal(onlineRevenue.day.entries.some(entry=>entry.id===String(id)&&entry.source==='dinheiro'),false);
+const expiredAt=new Date(Date.now()-11*60_000).toISOString();
+const expiredToken='expired-payment-test-token';
+const expiredRows=await query(`INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,payment_nsu)
+  SELECT $1,customer,phone,fulfillment,address,reference,'InfinitePay',notes,period,'awaiting_payment',items,subtotal,discount,delivery_fee,total,coupon,$2,$2,'pending','EXPIRED-TEST'
+  FROM orders WHERE id=$3 RETURNING id`,[expiredToken,expiredAt,id]);
+const expiredId=expiredRows[0].id;
+response=await request('GET',`/api/orders/${expiredId}?token=${expiredToken}`);
+assert.equal(response.result.order.payment_status,'expired');
+assert.equal(response.result.order.status,'cancelled');
+assert.ok((await query('SELECT panel_hidden_at FROM orders WHERE id=$1',[expiredId]))[0].panel_hidden_at);
+assert.equal((await request('POST',`/api/orders/${expiredId}/pay`,{token:expiredToken})).status,409);
+dashboard=(await request('GET','/api/admin/dashboard/live?view=orders_online',undefined,cookie)).result;
+assert.equal(dashboard.todayOrders.some(order=>order.id===expiredId),false);
+assert.equal((await query("SELECT id FROM events WHERE order_id=$1 AND event='payment_expired'",[expiredId])).length,1);
 await pg.close();
 console.log('Cloud API: horários, combos, pedidos, 25 mesas, QR Codes, cozinha e conta final OK.');

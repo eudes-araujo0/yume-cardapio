@@ -6,7 +6,7 @@ import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { orderWindowStart,splitOrdersByLocalDay } from '../order-history.js';
 import { revenueWindow,buildRevenueReport } from '../revenue.js';
 import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
-import { infinitePayReady,createInfinitePayLink,verifyInfinitePay } from '../payments.js';
+import { infinitePayReady,createInfinitePayLink,verifyInfinitePay,ONLINE_PAYMENT_EXPIRY_MS } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
@@ -101,26 +101,47 @@ async function tableHistory(){
     WHERE s.status='paid' GROUP BY s.id ORDER BY s.id DESC LIMIT 30`);
 }
 async function dashboardOrderGroups(today){
-  const [latest,window,jobs]=await Promise.all([
+  const [latest,window]=await Promise.all([
     query('SELECT * FROM orders ORDER BY id DESC LIMIT 100'),
-    query('SELECT * FROM orders WHERE created_at >= $1 ORDER BY id DESC',[orderWindowStart(today)]),
-    query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' ORDER BY order_id,id DESC")
+    query('SELECT * FROM orders WHERE created_at >= $1 ORDER BY id DESC',[orderWindowStart(today)])
   ]);
+  const ids=[...new Set([...latest,...window].map(order=>order.id))];
+  const jobs=ids.length?await query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' AND order_id=ANY($1::int[]) ORDER BY order_id,id DESC",[ids]):[];
   const byOrder=new Map(jobs.map(job=>[job.order_id,{status:job.status,sentAt:job.printed_at||''}]));
   const present=row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}});
   const groups=splitOrdersByLocalDay(window.map(present),today);
   return {orders:latest.map(present),todayFinancialOrders:groups.todayOrders,todayOrders:groups.todayOrders.filter(order=>!order.panel_hidden_at),archiveOrders:groups.archiveOrders.filter(order=>!order.panel_hidden_at)};
+}
+async function liveOrderGroups(today,includeArchive){
+  // A atualização periódica consulta apenas o dia em operação; o arquivo só é lido na sua aba.
+  const start=includeArchive?orderWindowStart(today):`${today}T00:00:00.000Z`;
+  const rows=await query('SELECT * FROM orders WHERE created_at >= $1 ORDER BY id DESC',[start]);
+  const ids=rows.map(row=>row.id);
+  const jobs=ids.length?await query("SELECT DISTINCT ON(order_id) order_id,status,printed_at FROM print_jobs WHERE kind='pedido' AND order_id=ANY($1::int[]) ORDER BY order_id,id DESC",[ids]):[];
+  const byOrder=new Map(jobs.map(job=>[job.order_id,{status:job.status,sentAt:job.printed_at||''}]));
+  const groups=splitOrdersByLocalDay(rows.map(row=>({...orderOut(row,true),kitchen:byOrder.get(row.id)||{status:'not_queued',sentAt:''}})),today);
+  return {todayFinancialOrders:groups.todayOrders,todayOrders:groups.todayOrders.filter(order=>!order.panel_hidden_at),...(includeArchive?{archiveOrders:groups.archiveOrders.filter(order=>!order.panel_hidden_at)}:{})};
 }
 async function finalizeDueDeliveries(){
   const stamp=now();
   const rows=await query("UPDATE orders SET status='delivered',updated_at=$1 WHERE status='on_the_way' AND fulfillment='delivery' AND dispatched_at<>'' AND dispatched_at<=$2 RETURNING id",[stamp,new Date(Date.now()-180000).toISOString()]);
   for(const row of rows)await event(row.id,'auto_delivered','Entrega concluída automaticamente após 3 minutos.');
 }
+async function expirePendingPayments(){
+  const stamp=now(),cutoff=new Date(Date.now()-ONLINE_PAYMENT_EXPIRY_MS).toISOString();
+  await query(`WITH expired AS (
+    UPDATE orders SET status='cancelled',payment_status='expired',panel_hidden_at=$1,updated_at=$1
+    WHERE payment='InfinitePay' AND payment_status='pending' AND created_at<=$2 RETURNING id
+  ), history AS (
+    INSERT INTO events(order_id,event,detail,created_at)
+    SELECT id,'payment_expired','Pagamento online não confirmado em 10 minutos.',$1 FROM expired RETURNING id
+  ) SELECT id FROM expired`,[stamp,cutoff]);
+}
 async function markPaymentPaid(order,transactionNsu,slug,receiptUrl=''){
   const stamp=now();
   const rows=await query(`WITH updated AS (
-    UPDATE orders SET payment_status='paid',status='preparing',transaction_nsu=$1,payment_slug=$2,updated_at=$3
-    WHERE id=$4 AND payment_status='pending' RETURNING id
+    UPDATE orders SET payment_status='paid',status='preparing',panel_hidden_at='',transaction_nsu=$1,payment_slug=$2,updated_at=$3
+    WHERE id=$4 AND payment_status IN ('pending','expired') RETURNING id
   ), print AS (
     INSERT INTO print_jobs(order_id,kind,status,created_at)
     SELECT id,'pedido','awaiting_printer',$3 FROM updated RETURNING id
@@ -274,6 +295,7 @@ async function publicRoutes(req,res,path,url){
     if(!order||order.token!==input.token||!['InfinitePay','InfinitePay Demo'].includes(order.payment))return fail(res,404,'Pedido não encontrado.');
     if(['paid','demo_paid'].includes(order.payment_status))return send(res,200,{paid:true});
     if(order.payment==='InfinitePay Demo')return send(res,200,{paymentUrl:`/pagamento-demo?pedido=${order.id}&chave=${order.token}`});
+    if(order.payment_status==='expired')return fail(res,409,'O prazo de 10 minutos deste pedido terminou. Faça um novo pedido.');
     if(order.payment_url)return send(res,200,{paymentUrl:order.payment_url});
     try{const link=await createInfinitePayLink(orderOut(order,true),(await settings()).infinitePayHandle);await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,order.id]);await event(order.id,'payment_link','Link InfinitePay criado.');return send(res,200,{paymentUrl:link.url});}
     catch{return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}
@@ -493,6 +515,40 @@ async function adminRoutes(req,res,path,url){
     if(!session||session.status==='open')return fail(res,409,'Feche a conta antes de reimprimir.');
     const rows=await query("INSERT INTO print_jobs(order_id,table_session_id,kind,status,created_at) VALUES(NULL,$1,'reimpressao_conta','awaiting_printer',$2) RETURNING id",[session.id,now()]);
     return send(res,201,{jobId:rows[0].id});
+  }
+  if(req.method==='GET'&&path==='/api/admin/dashboard/live'){
+    const view=clean(url.searchParams.get('view'));
+    if(!['overview','orders_online','orders_in_person','orders_archive','tables','printing','products','combos','schedule','revenue','coupons','reports','payments','fiscal'].includes(view))return fail(res,400,'Seção inválida.');
+    await retryOwnerEmails(1);
+    await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
+    const today=localStamp().date,includeArchive=view==='orders_archive';
+    const [groups,current,specialDates]=await Promise.all([liveOrderGroups(today,includeArchive),settings(),dates()]);
+    const accepted=groups.todayFinancialOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
+    const revenue=accepted.reduce((sum,order)=>sum+order.total,0);
+    const live={todayOrders:groups.todayOrders,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length},localDate:today};
+    if(includeArchive)live.archiveOrders=groups.archiveOrders;
+    if(['orders_in_person','tables'].includes(view))live.tables=await tableDashboard(req);
+    if(['printing','tables'].includes(view))live.jobs=await query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80');
+    if(view==='tables')live.tableHistory=await tableHistory();
+    if(['reports','payments'].includes(view)){
+      const rows=await query('SELECT * FROM orders ORDER BY id DESC LIMIT 100');
+      live.orders=rows.map(orderOutForTable);
+    }
+    if(view==='payments'){
+      const [emailSummary,checkoutErrors]=await Promise.all([
+        query('SELECT status,COUNT(*)::integer AS count FROM owner_notifications GROUP BY status'),
+        query("SELECT e.order_id,e.detail,e.created_at FROM events e JOIN orders o ON o.id=e.order_id WHERE e.event='payment_error' AND o.payment_status='pending' AND COALESCE(o.payment_url,'')='' ORDER BY e.id DESC LIMIT 1")
+      ]);
+      live.payment={infinitePayConfigured:infinitePayReady(current.infinitePayHandle),lastCheckoutError:checkoutErrors[0]||null,ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))};
+      live.tableHistory=await tableHistory();
+    }
+    if(view==='overview'||view==='printing'||view==='tables'){
+      const errors=live.jobs||await query('SELECT status FROM print_jobs ORDER BY id DESC LIMIT 80');
+      live.metrics.printErrors=errors.filter(job=>job.status==='error').length;
+    }
+    const shift=serviceAt(new Date(),current,specialDates);
+    live.period=shift.period;live.localTime=shift.localTime;
+    return send(res,200,live);
   }
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
     await retryOwnerEmails(1);
@@ -727,6 +783,7 @@ export default async function handleCloudApi(req,res){
     if(!path.startsWith('/api/'))return fail(res,404,'Rota não encontrada.');
     await ensureDatabase();
     await finalizeDueDeliveries();
+    if((req.method==='GET'&&(/^\/api\/orders\/\d+$/.test(path)||path==='/api/admin/dashboard'||path==='/api/admin/dashboard/live'))||(req.method==='POST'&&/^\/api\/orders\/\d+\/pay$/.test(path)))await expirePendingPayments();
     const result=await publicRoutes(req,res,path,url);
     if(result!==null)return result;
     const admin=await adminRoutes(req,res,path,url);

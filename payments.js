@@ -7,6 +7,7 @@ const publicBase = process.env.PUBLIC_BASE_URL?.trim().replace(/\/$/,'') || '';
 export const infinitePayReady = handle => Boolean(apiKey && String(handle || defaultHandle).trim() && /^https:\/\//.test(publicBase));
 export const infinitePayConfigured = infinitePayReady(defaultHandle);
 export const infinitePayVerificationConfigured = Boolean(apiKey);
+export const ONLINE_PAYMENT_EXPIRY_MS = 10 * 60_000;
 
 async function request(route, payload) {
   const controller = new AbortController();
@@ -30,13 +31,15 @@ async function request(route, payload) {
 export async function createInfinitePayLink(order, configuredHandle = defaultHandle) {
   const handle = String(configuredHandle || defaultHandle).trim().replace(/^\$/,'');
   if (!infinitePayReady(handle)) throw new Error('InfinitePay ainda não configurada.');
+  const deadline = Date.parse(order.created_at) + ONLINE_PAYMENT_EXPIRY_MS;
+  if (!Number.isFinite(deadline) || deadline <= Date.now()) throw new Error('O prazo de 10 minutos deste pedido terminou. Faça um novo pedido.');
   const payload = {
     ...(apiKey ? {} : {handle}),
     order_nsu: order.payment_nsu,
     items: [{quantity:1,price:order.total,description:`Pedido Yume ${order.code}`}],
     customer: {name:order.customer,phone_number:`+55${order.phone}`}
   };
-  if (apiKey) payload.options = {single_payment:true,valid_until:new Date(Date.now()+30*60_000).toISOString()};
+  if (apiKey) payload.options = {single_payment:true,valid_until:new Date(deadline).toISOString()};
   if (/^https:\/\//.test(publicBase)) {
     payload.redirect_url = `${publicBase}/pagamento/retorno?pedido=${order.id}&chave=${encodeURIComponent(order.token)}`;
     if (apiKey && handle) payload.webhook = {url:`${publicBase}/api/payments/infinitepay/webhook`,events:['paid']};

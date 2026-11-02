@@ -23,8 +23,22 @@ function rememberKitchenOrders(data){
   state.seenKitchenOrders=new Set(eligible.map(order=>order.id));
 }
 async function refresh(render=true,animate=true){
+  const previousMonth=state.data?.localDate?.slice(0,7);
   const next=await api('/api/admin/dashboard');rememberKitchenOrders(next);state.data=next;
-  if(!state.calendarMonth||state.calendarMonth===state.data.localDate.slice(0,7)){state.calendarMonth=state.data.localDate.slice(0,7);state.calendarDays=state.data.calendar;}
+  if(!state.calendarMonth||state.calendarMonth===previousMonth||state.calendarMonth===state.data.localDate.slice(0,7)){state.calendarMonth=state.data.localDate.slice(0,7);state.calendarDays=state.data.calendar;}
+  updateDashboardUi(render,animate);
+}
+async function refreshLive(render=true){
+  if(!state.data)return refresh(render,false);
+  const view=state.view;
+  const next=await api(`/api/admin/dashboard/live?view=${encodeURIComponent(view)}`);
+  if(view!==state.view)return;
+  if(next.localDate!==state.data.localDate)return refresh(render,false);
+  rememberKitchenOrders(next);
+  state.data={...state.data,...next,metrics:{...state.data.metrics,...next.metrics},payment:next.payment?{...state.data.payment,...next.payment}:state.data.payment};
+  updateDashboardUi(render,false);
+}
+function updateDashboardUi(render,animate){
   const active=(state.data.todayOrders||[]).filter(order=>!['delivered','cancelled'].includes(order.status));
   $('#online-badge').textContent=active.filter(order=>order.fulfillment!=='table').length;
   $('#in-person-badge').textContent=active.filter(order=>order.fulfillment==='table').length;
@@ -59,7 +73,7 @@ function renderOrders(){
     {key:'finished',title:'Pedidos finalizados',statuses:['delivered','cancelled']}
   ];
   const actions=`${inPerson?'<button class="btn btn-outline btn-small" data-view="tables">Ver mesas →</button>':''}<a class="btn btn-outline btn-small" href="/api/admin/export">Exportar CSV ↓</a>`;
-  return `${heading('CENTRAL DE PEDIDOS',inPerson?'Pedidos Presenciais':'Pedidos Online',inPerson?'Acompanhe os pedidos das mesas por QR Code, da cozinha ao salão.':'Acompanhe entregas e retiradas desde o pagamento até a conclusão.',actions)}<div class="order-board-toolbar"><div><strong>Os pedidos chegam automaticamente, sem atualizar a página.</strong><small><span class="online-dot"></span> Atualização a cada 5 segundos · <span id="order-sync-time">Sincronizando…</span></small></div><div class="order-board-toolbar-actions"><button type="button" class="order-sound-toggle ${state.orderSoundEnabled?'enabled':''}" aria-pressed="${state.orderSoundEnabled}">${state.orderSoundEnabled?'♪ Som ligado':'♪ Ligar som'}</button><button type="button" id="orders-refresh">↻ Sincronizar agora</button></div></div><div class="order-board">${columns.map(column=>{const list=orders.filter(order=>column.statuses.includes(order.status)).sort((a,b)=>column.key==='finished'?Date.parse(b.created_at)-Date.parse(a.created_at):Date.parse(a.created_at)-Date.parse(b.created_at));return `<section class="order-board-column stage-${column.key}" aria-label="${column.title}"><header><h2><span class="order-board-dot"></span>${column.title}</h2><b>${list.length}</b></header><div class="order-board-column-body">${list.length?list.map(orderBoardCard).join(''):`<div class="order-board-empty">Nenhum pedido nesta etapa.</div>`}</div></section>`;}).join('')}</div>`;
+  return `${heading('CENTRAL DE PEDIDOS',inPerson?'Pedidos Presenciais':'Pedidos Online',inPerson?'Acompanhe os pedidos das mesas por QR Code, da cozinha ao salão.':'Acompanhe entregas e retiradas desde o pagamento até a conclusão.',actions)}<div class="order-board-toolbar"><div><strong>Os pedidos chegam automaticamente, sem atualizar a página.</strong><small><span class="online-dot"></span> Atualização a cada 30 segundos · <span id="order-sync-time">Sincronizando…</span></small></div><div class="order-board-toolbar-actions"><button type="button" class="order-sound-toggle ${state.orderSoundEnabled?'enabled':''}" aria-pressed="${state.orderSoundEnabled}">${state.orderSoundEnabled?'♪ Som ligado':'♪ Ligar som'}</button><button type="button" id="orders-refresh">↻ Sincronizar agora</button></div></div><div class="order-board">${columns.map(column=>{const list=orders.filter(order=>column.statuses.includes(order.status)).sort((a,b)=>column.key==='finished'?Date.parse(b.created_at)-Date.parse(a.created_at):Date.parse(a.created_at)-Date.parse(b.created_at));return `<section class="order-board-column stage-${column.key}" aria-label="${column.title}"><header><h2><span class="order-board-dot"></span>${column.title}</h2><b>${list.length}</b></header><div class="order-board-column-body">${list.length?list.map(orderBoardCard).join(''):`<div class="order-board-empty">Nenhum pedido nesta etapa.</div>`}</div></section>`;}).join('')}</div>`;
 }
 function renderArchive(){
   const orders=(state.data.archiveOrders||[]).filter(order=>{
@@ -221,7 +235,7 @@ async function loadRevenue(showToast=true){
   try{state.revenueData=await api(`/api/admin/revenue?date=${encodeURIComponent(date)}`);state.revenueDate=date;state.revenueLoadedAt=Date.now();if(state.view==='revenue')renderView(false);}
   catch(error){if(showToast)toast(error.message);}
 }
-function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
+function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});if(state.timer)startPolling();const staticViews=['products','combos','schedule','coupons','fiscal'];(staticViews.includes(v)?refresh(true,false):refreshLive(true)).catch(error=>toast(error.message));}
 function modal(html){$('#admin-modal').innerHTML=html;$('#admin-modal-backdrop').classList.remove('hidden');if(window.gsap)gsap.fromTo('#admin-modal',{opacity:0,y:18},{opacity:1,y:0,duration:.25});}
 function closeModal(){$('#admin-modal-backdrop').classList.add('hidden')}
 function orderModal(id){
@@ -471,7 +485,7 @@ async function listPrinters(showToast=true,render=true){
   }catch(e){if(showToast)toast(e.message);}
 }
 $('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('#login-password').value})});$('#login-error').textContent='';$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();startPolling();}catch(err){$('#login-error').textContent=err.message;}};
-$('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearInterval(state.timer);$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
+$('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearTimeout(state.timer);state.timer=null;$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
 $('#sidebar-toggle').onclick=()=>$('.admin-sidebar').classList.toggle('open');
 $('#admin-modal-backdrop').onclick=e=>{if(e.target===$('#admin-modal-backdrop'))closeModal()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
@@ -579,8 +593,8 @@ document.addEventListener('click',async e=>{
   }catch(error){save.disabled=false;toast(error.message);} }
 });
 function shouldRefreshView(){return ['overview','orders_online','orders_in_person','orders_archive','tables','printing','reports'].includes(state.view)&&$('#admin-modal-backdrop').classList.contains('hidden')&&document.activeElement?.id!=='archive-search'&&!document.activeElement?.closest('#printer-form');}
-async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refresh(shouldRefreshView(),false);if(state.view==='revenue'&&Date.now()-state.revenueLoadedAt>30000)await loadRevenue(false);}catch{}finally{state.polling=false;}}
-function startPolling(){clearInterval(state.timer);state.timer=setInterval(pollDashboard,5000);}
+async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refreshLive(shouldRefreshView());if(state.view==='revenue'&&Date.now()-state.revenueLoadedAt>60000)await loadRevenue(false);}catch{}finally{state.polling=false;}}
+function startPolling(){clearTimeout(state.timer);const interval=['orders_online','orders_in_person','tables','printing'].includes(state.view)?30000:60000;state.timer=setTimeout(async()=>{state.timer=null;await pollDashboard();if(!$('#admin-app').classList.contains('hidden'))startPolling();},interval);}
 document.addEventListener('click',async event=>{
   const sound=event.target.closest('.order-sound-toggle');
   if(sound){state.orderSoundEnabled=!state.orderSoundEnabled;sound.classList.toggle('enabled',state.orderSoundEnabled);sound.setAttribute('aria-pressed',String(state.orderSoundEnabled));sound.textContent=state.orderSoundEnabled?'♪ Som ligado':'♪ Ligar som';if(state.orderSoundEnabled)playOrderSound();return;}
