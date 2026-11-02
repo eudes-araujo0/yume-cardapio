@@ -251,6 +251,22 @@ function renderTableCart(){
 }
 renderCart=function(){if(tableMode){renderTableCart();return;}originalRenderCart();if(menuTwo&&!state.cart.length&&matchMedia('(min-width: 981px)').matches){$('#cart-content').innerHTML=`<div class="menu-two-cart-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M11 17h26l-2 24H13l-2-24Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 19v-7a6 6 0 0 1 12 0v7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Sacola vazia</span></div><div class="menu-two-cart-summary"><div><span>Subtotal</span><b>R$ 0,00</b></div><div><span>Taxa de entrega</span><b>R$ 0,00</b></div><div class="total"><span>Total</span><b>R$ 0,00</b></div></div><div class="menu-two-cart-coupon"><span>⌑</span><div><strong>Tem um cupom?</strong><small>Você poderá aplicá-lo após escolher um item.</small></div></div><button class="menu-two-cart-disabled" type="button" disabled>Sacola vazia</button>`;}setupPaymentFields();};
 async function applyCoupon(){const code=$('#coupon-input').value.trim();if(!code){state.coupon=null;renderCart();return;}try{state.coupon=await api('/api/coupon',{method:'POST',body:JSON.stringify({code})});renderCart();toast('Cupom aplicado!');}catch(e){toast(e.message);}}
+function confirmInfinitePayGuidance(){
+  const dialog=document.createElement('dialog');
+  dialog.className='payment-guidance';
+  dialog.setAttribute('aria-labelledby','payment-guidance-title');
+  dialog.innerHTML=`<div class="payment-guidance-content"><span class="eyebrow dark-eyebrow">ANTES DE PAGAR</span><h3 id="payment-guidance-title">Confirme pelo seu celular</h3><p>A InfinitePay pode pedir um código de segurança enviado por <strong>WhatsApp</strong> para o número informado no pedido.</p><p>Se ele não chegar, escolha <strong>“Enviar via SMS”</strong> na tela de pagamento. Confira se o celular cadastrado está correto e digite o código somente na página da InfinitePay.</p><div class="payment-guidance-actions"><button type="button" class="btn btn-outline" data-guidance-back>Voltar e conferir</button><button type="button" class="btn btn-primary" data-guidance-continue>Entendi, ir para pagamento →</button></div></div>`;
+  document.body.append(dialog);
+  return new Promise(resolve=>{
+    let settled=false;
+    const finish=proceed=>{if(settled)return;settled=true;dialog.close();dialog.remove();resolve(proceed);};
+    dialog.querySelector('[data-guidance-back]').onclick=()=>finish(false);
+    dialog.querySelector('[data-guidance-continue]').onclick=()=>finish(true);
+    dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});
+    dialog.addEventListener('click',event=>{if(event.target===dialog)finish(false);});
+    dialog.showModal();
+  });
+}
 async function submitOrder(e){
   e.preventDefault();const form=e.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;
   const data=Object.fromEntries(new FormData(form).entries());
@@ -258,9 +274,11 @@ async function submitOrder(e){
   data.fulfillment=state.fulfillment;data.coupon=tableMode?'':state.coupon?.code||'';
   if(tableMode){data.tableNumber=tableNumber;data.tableCode=tableCode;data.payment='Pagamento na mesa';data.phone='';}
   data.items=state.cart.map(i=>({productId:i.productId,qty:i.qty,extras:i.extras,note:i.note}));
+  if(data.payment==='InfinitePay'&&!await confirmInfinitePayGuidance()){submit.disabled=false;return;}
   try{
     const result=await api('/api/orders',{method:'POST',body:JSON.stringify(data)});
     const saved=JSON.parse(localStorage.getItem('yume_orders')||'[]');saved.unshift({id:result.id,token:result.token,code:result.code});localStorage.setItem('yume_orders',JSON.stringify(saved.slice(0,12)));
+    if(data.payment==='InfinitePay')localStorage.setItem('yume_pending_payment',JSON.stringify({id:result.id,token:result.token,code:result.code}));
     state.cart=[];state.coupon=null;state.checkout=false;persist();closePanels();
     const next=new URLSearchParams(tableMode?{mesa:String(tableNumber),codigo:tableCode}:{});next.set('pedido',result.id);next.set('chave',result.token);
     history.replaceState(null,'',`${menuReturnPath}?${next}`);
@@ -270,9 +288,60 @@ async function submitOrder(e){
   }catch(err){$('#checkout-error').textContent=err.message;submit.disabled=false;}
 }
 function recentOrders(){try{return JSON.parse(localStorage.getItem('yume_orders')||'[]');}catch{return []}}
+let pendingPayment=null,pendingPaymentCheck=false,pendingDismissedId=null;
+function pendingPaymentCandidate(){try{return JSON.parse(localStorage.getItem('yume_pending_payment')||'null')||recentOrders()[0]||null;}catch{return recentOrders()[0]||null;}}
+function syncPendingPayment(order,token){
+  if(order.payment!=='InfinitePay')return;
+  const stored=pendingPaymentCandidate();
+  if(order.payment_status==='pending'&&order.status==='awaiting_payment')localStorage.setItem('yume_pending_payment',JSON.stringify({id:order.id,token,code:order.code}));
+  else if(stored&&Number(stored.id)===Number(order.id)){localStorage.removeItem('yume_pending_payment');pendingPayment=null;document.querySelector('#pending-payment-banner')?.remove();}
+}
+function renderPendingPayment(){
+  const existing=document.querySelector('#pending-payment-banner');
+  if(!pendingPayment||pendingDismissedId===pendingPayment.id){existing?.remove();return;}
+  if(existing?.dataset.orderId===String(pendingPayment.id))return;
+  existing?.remove();
+  const banner=document.createElement('aside');banner.id='pending-payment-banner';banner.className='pending-payment-banner';banner.setAttribute('aria-label','Pagamento pendente');
+  banner.dataset.orderId=String(pendingPayment.id);
+  banner.innerHTML=`<button type="button" class="pending-payment-close" aria-label="Dispensar aviso">×</button><span class="eyebrow dark-eyebrow">PAGAMENTO PENDENTE</span><strong>Seu pedido ${esc(pendingPayment.code)} está esperando você.</strong><p>Retome o pagamento antes de o prazo de 10 minutos terminar.</p><button type="button" class="btn btn-primary pending-payment-action">Retomar último pedido pendente →</button>`;
+  banner.querySelector('.pending-payment-close').onclick=()=>{pendingDismissedId=pendingPayment.id;banner.remove();};
+  banner.querySelector('.pending-payment-action').onclick=resumePendingPayment;
+  document.body.append(banner);
+}
+async function refreshPendingPayment(){
+  if(tableMode||pendingPaymentCheck||new URLSearchParams(location.search).has('pedido'))return;
+  const candidate=pendingPaymentCandidate();if(!candidate?.id||!candidate?.token)return;
+  pendingPaymentCheck=true;
+  try{
+    const data=await api(`/api/orders/${encodeURIComponent(candidate.id)}?token=${encodeURIComponent(candidate.token)}`);
+    syncPendingPayment(data.order,candidate.token);
+    pendingPayment=data.order.payment==='InfinitePay'&&data.order.payment_status==='pending'&&data.order.status==='awaiting_payment'?{id:data.order.id,token:candidate.token,code:data.order.code}:null;
+    renderPendingPayment();
+  }catch{pendingPayment=null;document.querySelector('#pending-payment-banner')?.remove();}
+  finally{pendingPaymentCheck=false;}
+}
+async function resumePendingPayment(){
+  const pending=pendingPayment;if(!pending)return;
+  if(!await confirmInfinitePayGuidance())return;
+  const button=document.querySelector('.pending-payment-action');if(button)button.disabled=true;
+  try{
+    const result=await api(`/api/orders/${pending.id}/pay`,{method:'POST',body:JSON.stringify({token:pending.token})});
+    if(result.paymentUrl){location.href=result.paymentUrl;return;}
+    await refreshPendingPayment();toast('Pagamento já confirmado.');
+  }catch(error){toast(error.message);await refreshPendingPayment();}
+  finally{if(button?.isConnected)button.disabled=false;}
+}
+async function resumeTrackedPayment(){
+  const tracked=state.track;if(!tracked||!await confirmInfinitePayGuidance())return;
+  try{
+    const result=await api(`/api/orders/${tracked.id}/pay`,{method:'POST',body:JSON.stringify({token:tracked.token})});
+    if(result.paymentUrl){location.href=result.paymentUrl;return;}
+    await refreshTracking();toast('Pagamento já confirmado.');
+  }catch(error){toast(error.message);await refreshTracking();}
+}
 function showTrackStart(){state.track=null;$('#track-inner').innerHTML=`<div class="track-form"><p>Pedidos feitos neste celular ficam disponíveis aqui.</p>${recentOrders().map(o=>`<button class="recent-order" data-track="${o.id}" data-token="${esc(o.token)}"><strong>${esc(o.code)}</strong><span>Ver andamento →</span></button>`).join('')}<p>Tem o link do pedido? Abra-o neste aparelho para acompanhar.</p></div>`;openPanel('#track-modal');}
-async function loadOrder(id,token){try{const d=await api(`/api/orders/${id}?token=${encodeURIComponent(token)}`);state.track={id,token,data:d};renderTracking();clearInterval(state.trackTimer);state.trackTimer=setInterval(()=>refreshTracking(),5000);}catch(e){toast(e.message);}}
-async function refreshTracking(){if(!state.track)return;try{const d=await api(`/api/orders/${state.track.id}?token=${encodeURIComponent(state.track.token)}`);const oldStatus=state.track.data.order.status;if(d.order.status!==state.track.data.order.status||d.order.kitchen?.status!==state.track.data.order.kitchen?.status){state.track.data=d;renderTracking();if(d.order.status!==oldStatus)toast(`Pedido ${d.order.code}: ${statusText[d.order.status]}`);}else state.track.data=d;}catch{}}
+async function loadOrder(id,token){try{const d=await api(`/api/orders/${id}?token=${encodeURIComponent(token)}`);syncPendingPayment(d.order,token);state.track={id,token,data:d};renderTracking();clearInterval(state.trackTimer);state.trackTimer=setInterval(()=>refreshTracking(),5000);}catch(e){toast(e.message);}}
+async function refreshTracking(){if(!state.track)return;try{const d=await api(`/api/orders/${state.track.id}?token=${encodeURIComponent(state.track.token)}`);syncPendingPayment(d.order,state.track.token);const oldStatus=state.track.data.order.status;if(d.order.status!==state.track.data.order.status||d.order.kitchen?.status!==state.track.data.order.kitchen?.status){state.track.data=d;renderTracking();if(d.order.status!==oldStatus)toast(`Pedido ${d.order.code}: ${statusText[d.order.status]}`);}else state.track.data=d;}catch{}}
 function renderTracking(){if(!state.track)return;const o=state.track.data.order;const stages=(['InfinitePay','InfinitePay Demo'].includes(o.payment)?['awaiting_payment']:[]).concat(o.fulfillment==='delivery'?['received','preparing','on_the_way','delivered']:['received','preparing','ready','delivered']);const index=stages.indexOf(o.status);const desc={awaiting_payment:'Conclua o pagamento para enviarmos o pedido à cozinha.',received:o.kitchen?.status==='awaiting_printer'?'Recebemos seu pedido. A comanda aguarda a conexão da impressora da cozinha.':'Recebemos seu pedido e já avisamos a cozinha.',preparing:'Nossa equipe está preparando cada detalhe.',ready:o.fulfillment==='pickup'?'Pode vir buscar seu pedido!':'Seu pedido está pronto para sair.',on_the_way:'Seu pedido está indo até você.',delivered:'Bom apetite! Esperamos que você ame.',cancelled:'Este pedido foi cancelado.'};$('#track-inner').innerHTML=`<div class="tracking-status"><small>PEDIDO ${esc(o.code)} · ${o.period==='breakfast'?'CAFÉ DA MANHÃ':'SUSHI & JANTAR'}</small><h4>${statusText[o.status]}</h4><p>${desc[o.status]}</p></div>${o.status==='awaiting_payment'?`<div class="checkout-note">Pagamento online pendente. A cozinha receberá o pedido após a confirmação.</div><button class="btn btn-primary" style="width:100%;margin:12px 0" data-pay-again="${o.id}">Ir para pagamento →</button>`:''}<div class="timeline">${stages.map((s,i)=>`<div class="timeline-step ${i<=index?'done':''}"><strong>${statusText[s]}</strong><small>${i<=index?'Etapa concluída':'Aguardando'}</small></div>`).join('')}</div><div class="tracking-kitchen"><strong>Comanda da cozinha</strong><span>${({not_queued:'Aguardando liberação do pedido',pending:'Na fila de impressão',awaiting_printer:'Aguardando impressora',printing:'Enviando à impressora',printed:'Enviada à fila da cozinha',simulated:'Modo de teste · sem impressão física',error:'Equipe verificando a impressão'})[o.kitchen?.status]||'Aguardando'}</span></div><div class="tracking-items"><strong>Seu pedido</strong>${o.items.map(i=>`<div><span>${i.qty}× ${esc(i.name)}</span><b>${money(i.lineTotal)}</b></div>`).join('')}</div><div class="track-bottom"><span>${o.items.reduce((n,i)=>n+i.qty,0)} ${o.items.reduce((n,i)=>n+i.qty,0)===1?'item':'itens'} · ${o.fulfillment==='delivery'?'Entrega':'Retirada'}</span><strong>${money(o.total)}</strong></div><p class="track-note">Atualização automática a cada 5 segundos. Salve o link desta página para voltar ao pedido.</p>`;}
 const renderTrackingBase=renderTracking;
 renderTracking=function(){
@@ -308,6 +377,7 @@ setInterval(updateDeliveryCountdown,1000);
 function schedulePeriodTransition(){clearTimeout(state.periodTimer);const delay=Number(state.bootstrap?.nextTransitionMs);if(Number.isFinite(delay)&&delay>0)state.periodTimer=setTimeout(refreshMenu,delay);}
 async function refreshMenu(){try{const fresh=await api('/api/bootstrap'),previous=state.bootstrap;const pageChanged=!previous||fresh.period!==previous.period||fresh.browsePeriod!==previous.browsePeriod||fresh.acceptingOrders!==previous.acceptingOrders||fresh.nextOpening!==previous.nextOpening||JSON.stringify(fresh.settings)!==JSON.stringify(previous.settings);const productsChanged=!previous||JSON.stringify(fresh.products)!==JSON.stringify(previous.products);state.bootstrap=fresh;const byId=new Map(fresh.products.map(p=>[p.id,p]));const before=state.cart.length;state.cart=state.cart.filter(i=>cartOptionsValid(i,byId.get(i.productId)));if(before!==state.cart.length){persist();toast('O cardápio ou as opções mudaram; confira os itens do pedido.');}if(pageChanged||productsChanged)renderMenu();else periodCopy();renderCartBadge();if((pageChanged||productsChanged||before!==state.cart.length)&&$('#cart-drawer').classList.contains('open'))renderCart();schedulePeriodTransition();}catch{state.periodTimer=setTimeout(refreshMenu,5000);}}
 document.addEventListener('click',e=>{if(e.target.closest('[data-close]')||e.target===$('#overlay')){closePanels();return;}const spotlight=e.target.closest('[data-combo-open]');if(spotlight)showProduct(spotlight.dataset.comboOpen);const card=e.target.closest('[data-product]');if(card&&card.closest('#menu-grid'))showProduct(card.dataset.product);const cat=e.target.closest('[data-category]');if(cat){if(menuUsesSections())scrollToMenuCategory(cat.dataset.category);else{state.category=cat.dataset.category;renderMenu();}}const periodButton=e.target.closest('[data-period-filter]');if(periodButton){state.periodFilter=periodButton.dataset.periodFilter;state.category='Todos';state.sectionActiveCategory='Todos';renderMenu();}const remove=e.target.closest('[data-remove-item]');if(remove){removeCartItem(decodeURIComponent(remove.dataset.removeItem));return;}const qty=e.target.closest('[data-qty]');if(qty){changeQty(decodeURIComponent(qty.dataset.key),Number(qty.dataset.qty));}const recent=e.target.closest('[data-track]');if(recent)loadOrder(recent.dataset.track,recent.dataset.token);const pay=e.target.closest('[data-pay-again]');if(pay&&state.track){api(`/api/orders/${state.track.id}/pay`,{method:'POST',body:JSON.stringify({token:state.track.token})}).then(d=>{if(d.paymentUrl)location.href=d.paymentUrl;else toast('Pagamento já confirmado.');}).catch(err=>toast(err.message));}});
+document.addEventListener('click',event=>{if(event.target.closest('[data-pay-again]')&&state.track?.data?.order?.payment==='InfinitePay'){event.stopImmediatePropagation();resumeTrackedPayment();}},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanels();if(e.key==='Enter'&&e.target.matches('.product-card'))showProduct(e.target.dataset.product);});
 $('#cart-nav').onclick=()=>openPanel('#cart-drawer');$('#mobile-cart').onclick=()=>openPanel('#cart-drawer');$('#track-nav').onclick=showTrackStart;if(document.querySelector('#hero-track'))$('#hero-track').onclick=showTrackStart;$('#footer-track').onclick=showTrackStart;$('#menu-toggle').onclick=()=>$('.site-nav').classList.toggle('open');document.querySelectorAll('#menu-search,#menu-two-mobile-search').forEach(input=>input.oninput=e=>{state.query=e.target.value.trim().toLowerCase();document.querySelectorAll('#menu-search,#menu-two-mobile-search').forEach(other=>{if(other!==e.target)other.value=e.target.value});renderMenu()});
 $('#category-tabs')?.addEventListener('scroll',updateCategoryArrows,{passive:true});
@@ -315,6 +385,7 @@ document.addEventListener('click',e=>{const arrow=e.target.closest('[data-catego
 window.addEventListener('resize',()=>requestAnimationFrame(updateCategoryArrows));
 $('#year').textContent=new Date().getFullYear();window.addEventListener('scroll',()=>$('.site-header').classList.toggle('scrolled',window.scrollY>45),{passive:true});
 let sectionFrame=0;window.addEventListener('scroll',()=>{if(!sectionFrame)sectionFrame=requestAnimationFrame(()=>{sectionFrame=0;syncMenuCategoryOnScroll();});},{passive:true});let sectionsAtLastSize=menuUsesSections();window.addEventListener('resize',()=>{const current=menuUsesSections();if(current!==sectionsAtLastSize){sectionsAtLastSize=current;state.category='Todos';state.sectionActiveCategory='Todos';renderMenu();}else syncMenuCategoryOnScroll();});
+if(!tableMode){refreshPendingPayment();setInterval(()=>{if(!document.hidden&&pendingPayment)refreshPendingPayment();},30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshPendingPayment();});}
 if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 if(menuTwo){
   $('#cart-nav').onclick=()=>{if(matchMedia('(min-width: 981px)').matches){renderCart();$('#cart-drawer').scrollIntoView({behavior:'smooth',block:'nearest'});}else openPanel('#cart-drawer');};

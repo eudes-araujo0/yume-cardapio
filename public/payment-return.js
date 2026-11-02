@@ -20,6 +20,14 @@ function render(order){
   const paid=order.payment_status==='paid'||order.payment_status==='demo_paid';
   const cancelled=order.status==='cancelled';
   const expired=order.payment_status==='expired';
+  const pending=order.payment==='InfinitePay'&&order.payment_status==='pending'&&!cancelled;
+  try{
+    const saved=JSON.parse(localStorage.getItem('yume_pending_payment')||'null');
+    if(pending)localStorage.setItem('yume_pending_payment',JSON.stringify({id:order.id,token,code:order.code}));
+    else if(saved&&Number(saved.id)===Number(order.id))localStorage.removeItem('yume_pending_payment');
+  }catch{}
+  $('#resume-payment').hidden=!pending;
+  $('#resume-help').hidden=!pending;
   const symbol=$('#status-symbol');
   symbol.className=`status-symbol ${cancelled?'warning':paid?'approved':''}`;
   symbol.innerHTML=cancelled?'!':paid?'✓':'<span class="spinner"></span>';
@@ -37,6 +45,18 @@ function render(order){
   $('#order-total').innerHTML=`<span>Total do pedido</span><strong>${money(order.total)}</strong>`;
   $('#track-link').href=`/cardapio?pedido=${encodeURIComponent(orderId)}&chave=${encodeURIComponent(token)}`;
 }
+
+$('#resume-payment').onclick=async()=>{
+  const button=$('#resume-payment');button.disabled=true;
+  try{
+    const response=await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'Não foi possível retomar o pagamento.');
+    if(result.paymentUrl){location.href=result.paymentUrl;return;}
+    await refresh();
+  }catch(error){await refresh();$('#page-error').textContent=error.message;$('#page-error').hidden=false;}
+  finally{button.disabled=false;}
+};
 
 async function refresh(){
   if(loading||!orderId||!token)return;
