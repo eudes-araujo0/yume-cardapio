@@ -12,7 +12,7 @@ import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
 import { TABLE_COUNT } from '../table-config.js';
 import { validCategoryOrder } from '../menu-order.js';
-import { deliveryNeighborhood,deliveryNeighborhoods } from '../delivery-zones.js';
+import { deliveryNeighborhood,deliveryNeighborhoods,deliveryNeighborhoodName } from '../delivery-zones.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -213,6 +213,8 @@ async function publicRoutes(req,res,path,url){
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
     const neighborhood=fulfillment==='delivery'?deliveryNeighborhood(current,clean(input.neighborhood)):null;
     if(fulfillment==='delivery'&&!neighborhood)return fail(res,400,'Selecione um bairro atendido para calcular a entrega.');
+    const neighborhoodName=deliveryNeighborhoodName(neighborhood,input.neighborhoodName);
+    if(neighborhood?.id==='other'&&!neighborhoodName)return fail(res,400,'Informe o nome do bairro para entrega.');
     if(!Array.isArray(input.items)||!input.items.length||input.items.length>40)return fail(res,400,'Carrinho inválido.');
     const ids=[...new Set(input.items.map(item=>Number(item.productId)))];
     const available=await query("SELECT * FROM products WHERE active=1 AND quote_only=0 AND period IN ($1,'both') AND id=ANY($2::int[])",[period,ids]);
@@ -269,7 +271,7 @@ async function publicRoutes(req,res,path,url){
       INSERT INTO events(order_id,event,detail,created_at)
       SELECT id,'created',$20,$17 FROM new_order RETURNING id
     ) SELECT id FROM new_order`,
-      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':tableMode?`Pedido da mesa ${tableNumber} recebido e enviado à cozinha.`:'Pedido recebido e preparo iniciado.',cashChangeFor,Math.max(0,cashChangeFor-total),tableSessionId,tableMode?tableNumber:null,neighborhood?.name||'']);
+      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':tableMode?`Pedido da mesa ${tableNumber} recebido e enviado à cozinha.`:'Pedido recebido e preparo iniciado.',cashChangeFor,Math.max(0,cashChangeFor-total),tableSessionId,tableMode?tableNumber:null,neighborhoodName]);
     if(!rows.length)return fail(res,409,'A conta desta mesa foi fechada. Atualize o cardápio.');
     const id=rows[0].id,code='#'+String(id).padStart(4,'0');
     if(payment==='InfinitePay Demo')return send(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});

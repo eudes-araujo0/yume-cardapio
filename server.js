@@ -17,7 +17,7 @@ import { comboItemsOf,comboDetails,validateComboInput } from './combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from './table-operations.js';
 import { TABLE_COUNT } from './table-config.js';
 import { suggestedCategoryOrder,validCategoryOrder } from './menu-order.js';
-import { deliveryNeighborhood,deliveryNeighborhoods } from './delivery-zones.js';
+import { deliveryNeighborhood,deliveryNeighborhoods,deliveryNeighborhoodName } from './delivery-zones.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -319,6 +319,8 @@ async function handle(req,res){
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe a rua e o número para entrega.');
     const neighborhood=fulfillment==='delivery'?deliveryNeighborhood(s,clean(b.neighborhood)):null;
     if(fulfillment==='delivery'&&!neighborhood)return fail(res,400,'Selecione um bairro atendido para calcular a entrega.');
+    const neighborhoodName=deliveryNeighborhoodName(neighborhood,b.neighborhoodName);
+    if(neighborhood?.id==='other'&&!neighborhoodName)return fail(res,400,'Informe o nome do bairro para entrega.');
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>40)return fail(res,400,'Carrinho inválido.');
     let subtotal=0; const items=[];
     for(const entry of b.items){
@@ -344,7 +346,7 @@ async function handle(req,res){
     const status=onlinePayment?'awaiting_payment':'preparing';
     let tableSessionId=null;
     if(tableMode){db.prepare("INSERT OR IGNORE INTO table_sessions(table_number,status,responsible,opened_at) VALUES(?,'open',?,?)").run(tableNumber,customer,stamp);const session=db.prepare("SELECT id,status FROM table_sessions WHERE table_number=? AND status IN ('open','billing')").get(tableNumber);if(!session||session.status!=='open')return fail(res,409,'A conta desta mesa está sendo fechada. Fale com a equipe.');tableSessionId=session.id;}
-    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id,neighborhood) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,tableMode?'pay_at_table':payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total),tableMode?tableNumber:null,tableSessionId,neighborhood?.name||'');
+    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id,neighborhood) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,tableMode?'pay_at_table':payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total),tableMode?tableNumber:null,tableSessionId,neighborhoodName);
     const id=Number(row.lastInsertRowid);const code='#'+String(id).padStart(4,'0');event(id,'created',status==='awaiting_payment'?'Aguardando pagamento InfinitePay.':'Pedido recebido pelo site.');
     if(payment==='InfinitePay Demo')return json(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
     if(payment==='InfinitePay'){

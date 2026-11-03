@@ -5,13 +5,21 @@ export const deliveryGroups = [
 ];
 
 export function deliveryNeighborhoods(settings={}){
-  return deliveryGroups.flatMap(group=>{
+  const listed=deliveryGroups.flatMap(group=>{
     const configured=Number(settings[group.key]);
     const fee=Number.isSafeInteger(configured)&&configured>=0&&configured<=100000?configured:group.fee;
     return group.names.map(([id,name])=>({id,name,fee}));
   });
+  return [...listed,{id:'other',name:'Não está na lista',fee:1000}];
 }
 
 export function deliveryNeighborhood(settings,id){
   return deliveryNeighborhoods(settings).find(neighborhood=>neighborhood.id===id)||null;
+}
+
+export function deliveryNeighborhoodName(neighborhood,typedName){
+  if(!neighborhood)return '';
+  if(neighborhood.id!=='other')return neighborhood.name;
+  const name=String(typedName??'').trim().replace(/\s+/g,' ');
+  return name.length>=2&&name.length<=80&&/[\p{L}]/u.test(name)?name:'';
 }

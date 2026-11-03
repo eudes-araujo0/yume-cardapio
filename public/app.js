@@ -10,7 +10,7 @@ const tableCode=tableParams.get('codigo')||'';
 const cartStorageKey=tableMode?`yume_table_cart_${tableNumber}`:'yume_cart';
 const menuReturnPath='/cardapio';
 if(location.pathname==='/cardapio')localStorage.setItem('yume_menu_mode','01');
-const state={bootstrap:null,category:'Todos',sectionActiveCategory:'Todos',sectionLockUntil:0,periodFilter:'all',query:'',cart:JSON.parse(localStorage.getItem(cartStorageKey)||'[]'),coupon:null,checkout:false,fulfillment:tableMode?'table':'delivery',neighborhood:'',table:null,tableError:'',track:null,trackTimer:null,periodTimer:null};
+const state={bootstrap:null,category:'Todos',sectionActiveCategory:'Todos',sectionLockUntil:0,periodFilter:'all',query:'',cart:JSON.parse(localStorage.getItem(cartStorageKey)||'[]'),coupon:null,checkout:false,fulfillment:tableMode?'table':'delivery',neighborhood:'',neighborhoodName:'',table:null,tableError:'',track:null,trackTimer:null,periodTimer:null};
 const menuUsesSections=()=>!!document.querySelector('#menu-grid')&&window.matchMedia('(max-width:760px)').matches;
 const pageThemes={
   breakfast:{
@@ -233,12 +233,24 @@ function setupPaymentFields(){
     const label=document.createElement('label');
     label.innerHTML=`Bairro da entrega<select name="neighborhood" ${state.fulfillment==='delivery'?'required':''}><option value="">Selecione seu bairro</option>${zones.map(zone=>`<option value="${esc(zone.id)}" ${zone.id===state.neighborhood?'selected':''}>${esc(zone.name)} · ${money(zone.fee)}</option>`).join('')}</select>`;
     addressFields.prepend(label);
+    const customLabel=document.createElement('label');
+    customLabel.className='hidden';
+    customLabel.innerHTML=`Qual é o seu bairro?<input name="neighborhoodName" maxlength="80" autocomplete="address-level3" placeholder="Digite o nome do bairro" value="${esc(state.neighborhoodName)}">`;
+    label.after(customLabel);
+    const toggleCustom=()=>{
+      const selected=state.fulfillment==='delivery'&&label.querySelector('select').value==='other';
+      customLabel.classList.toggle('hidden',!selected);
+      customLabel.querySelector('input').required=selected;
+    };
+    customLabel.querySelector('input').addEventListener('input',event=>{state.neighborhoodName=event.target.value;});
     label.querySelector('select').addEventListener('change',event=>{
       state.neighborhood=event.target.value;
+      toggleCustom();
       form.querySelector('.cart-summary').outerHTML=summary();
       form.querySelector('.checkout-confirm span').textContent=`${state.neighborhood?money(cartTotal()):'A calcular'} →`;
       syncCashFields();
     });
+    toggleCustom();
   }
   const phone=form.elements.phone;
   if(phone){
@@ -307,7 +319,7 @@ async function submitOrder(e){
     const result=await api('/api/orders',{method:'POST',body:JSON.stringify(data)});
     const saved=JSON.parse(localStorage.getItem('yume_orders')||'[]');saved.unshift({id:result.id,token:result.token,code:result.code});localStorage.setItem('yume_orders',JSON.stringify(saved.slice(0,12)));
     if(data.payment==='InfinitePay')localStorage.setItem('yume_pending_payment',JSON.stringify({id:result.id,token:result.token,code:result.code}));
-    state.cart=[];state.coupon=null;state.neighborhood='';state.checkout=false;persist();closePanels();
+    state.cart=[];state.coupon=null;state.neighborhood='';state.neighborhoodName='';state.checkout=false;persist();closePanels();
     const next=new URLSearchParams(tableMode?{mesa:String(tableNumber),codigo:tableCode}:{});next.set('pedido',result.id);next.set('chave',result.token);
     history.replaceState(null,'',`${menuReturnPath}?${next}`);
     if(result.paymentUrl){location.href=result.paymentUrl;return;}
