@@ -17,6 +17,7 @@ import { comboItemsOf,comboDetails,validateComboInput } from './combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from './table-operations.js';
 import { TABLE_COUNT } from './table-config.js';
 import { suggestedCategoryOrder,validCategoryOrder } from './menu-order.js';
+import { deliveryNeighborhood,deliveryNeighborhoods } from './delivery-zones.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -52,7 +53,7 @@ if(!printColumns.has('claimed_at'))db.exec("ALTER TABLE print_jobs ADD COLUMN cl
 // Exibir a ocorrência para revisão evita uma segunda via automática após uma queda.
 db.prepare("UPDATE print_jobs SET status='error',error='Impressão interrompida. Confira a impressora antes de tentar novamente.' WHERE status='printing'").run();
 const orderColumns = new Set(db.prepare('PRAGMA table_info(orders)').all().map(x=>x.name));
-for (const [name,type] of Object.entries({payment_status:"TEXT DEFAULT 'pay_on_delivery'",payment_url:"TEXT DEFAULT ''",payment_nsu:"TEXT DEFAULT ''",transaction_nsu:"TEXT DEFAULT ''",payment_slug:"TEXT DEFAULT ''",cash_change_for:'INTEGER DEFAULT 0',cash_change_due:'INTEGER DEFAULT 0',dispatched_at:"TEXT DEFAULT ''",panel_hidden_at:"TEXT DEFAULT ''",table_number:'INTEGER',table_session_id:'INTEGER'})) {
+for (const [name,type] of Object.entries({payment_status:"TEXT DEFAULT 'pay_on_delivery'",payment_url:"TEXT DEFAULT ''",payment_nsu:"TEXT DEFAULT ''",transaction_nsu:"TEXT DEFAULT ''",payment_slug:"TEXT DEFAULT ''",cash_change_for:'INTEGER DEFAULT 0',cash_change_due:'INTEGER DEFAULT 0',dispatched_at:"TEXT DEFAULT ''",panel_hidden_at:"TEXT DEFAULT ''",neighborhood:"TEXT DEFAULT ''",table_number:'INTEGER',table_session_id:'INTEGER'})) {
   if (!orderColumns.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
 }
 
@@ -84,7 +85,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM products').get().n === 0) {
 }
 const defaults = {
   breakfastStart:'06:30', breakfastEnd:'09:30', holidayBreakfastStart:'07:00', holidayBreakfastEnd:'10:00', dinnerStart:'18:00', dinnerEnd:'23:00', periodOverride:'auto',
-  deliveryFee:'700', freeDeliveryAbove:'12000', estimatedMinutes:'35',
+  deliveryFee:'700', freeDeliveryAbove:'12000', deliveryFeeNear:'700',deliveryFeeMiddle:'1000',deliveryFeeFar:'1200', estimatedMinutes:'35',
   openOrders:'true', banner:'Sabores que encontram histórias.', printMode:'windows', printerName:'', receiptWidth:'80',
   fiscalProvider:'', fiscalEnabled:'false', infinitePayHandle:'eudes-junior12', menuCategoryOrder:JSON.stringify(suggestedCategoryOrder)
 };
@@ -197,9 +198,9 @@ const sign = value => createHmac('sha256',secret).update(value).digest('hex');
 function signedIn(req) { const cookie=req.headers.cookie?.match(/(?:^|; )yume_admin=([^;]+)/)?.[1]; if(!cookie) return false; const [v,mac]=cookie.split('.'); if(!v||!mac) return false; const expected=sign(v); return mac.length===expected.length && timingSafeEqual(Buffer.from(mac),Buffer.from(expected)) && Number(v)>Date.now(); }
 function productOut(p) { return {...p, popular:!!p.popular, active:!!p.active, quoteOnly:!!p.quote_only, extras:JSON.parse(p.extras||'[]'),images:JSON.parse(p.images||'[]'),comboItems:comboItemsOf(p)}; }
 function catalogOut(rows,period=null){const lookup=new Map(rows.map(row=>[row.id,row]));return rows.flatMap(row=>{const isCombo=comboItemsOf(row).length>0,details=isCombo?comboDetails(row,lookup,period==='browse'?row.period:period):null;if(period&&isCombo&&(!details||details.originalPrice<=row.price))return [];return [{...productOut(row),isCombo,originalPrice:details?.originalPrice||0,comboComponents:details?.components||[]}];});}
-function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured:infinitePayReady(s.infinitePayHandle),settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,deliveryFee:Number(s.deliveryFee),freeDeliveryAbove:Number(s.freeDeliveryAbove),estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto',menuCategoryOrder:s.menuCategoryOrder},products:catalogOut(products,service.period==='closed'?'browse':service.period)}; }
+function publicBootstrap() { const s=allSettings(),service=currentService(s);const products=service.period==='closed'?db.prepare("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id ASC").all():db.prepare("SELECT * FROM products WHERE active=1 AND period IN (?,'both') ORDER BY popular DESC,id ASC").all(service.period);return {period:service.period,browsePeriod:service.browsePeriod,localTime:service.localTime,localDate:service.localDate,plan:service.plan,nextOpening:service.nextOpening,nextOpeningByPeriod:service.nextOpeningByPeriod,nextTransitionMs:service.nextTransitionMs,acceptingOrders:service.acceptingOrders,infinitePayConfigured:infinitePayReady(s.infinitePayHandle),settings:{breakfastStart:s.breakfastStart,breakfastEnd:s.breakfastEnd,holidayBreakfastStart:s.holidayBreakfastStart,holidayBreakfastEnd:s.holidayBreakfastEnd,dinnerStart:s.dinnerStart,dinnerEnd:s.dinnerEnd,estimatedMinutes:Number(s.estimatedMinutes),openOrders:s.openOrders==='true',banner:s.banner,demoOverride:s.periodOverride!=='auto',menuCategoryOrder:s.menuCategoryOrder},deliveryNeighborhoods:deliveryNeighborhoods(s),products:catalogOut(products,service.period==='closed'?'browse':service.period)}; }
 function event(orderId,name,detail='') { db.prepare('INSERT INTO events (order_id,event,detail,created_at) VALUES (?,?,?,?)').run(orderId,name,detail,now()); }
-function orderOut(o,priv=false) { if(!o) return null; const r={...o,items:JSON.parse(o.items),code:'#'+String(o.id).padStart(4,'0')}; if(!priv) {delete r.token; delete r.phone; delete r.address; delete r.reference;} return r; }
+function orderOut(o,priv=false) { if(!o) return null; const r={...o,items:JSON.parse(o.items),code:'#'+String(o.id).padStart(4,'0')}; if(!priv) {delete r.token; delete r.phone; delete r.address; delete r.neighborhood; delete r.reference;} return r; }
 function tableLink(req,number,token){const origin=`http://localhost:${Number(process.env.PORT||4173)}`;return `${origin}/cardapio?mesa=${number}&codigo=${encodeURIComponent(token)}`;}
 function tableOrders(id){return db.prepare('SELECT * FROM orders WHERE table_session_id=? ORDER BY id').all(id).map(order=>orderOut(order,true));}
 function tableBill(session,width){return buildTableBill(session,tableOrders(session.id),width);}
@@ -289,7 +290,7 @@ setInterval(finalizeDueDeliveries,5000).unref();
 setInterval(expirePendingPayments,30000).unref();
 queueMicrotask(processPrintQueue);
 function serveFile(res,file){ const full=path.normalize(path.join(publicDir,file)); if(!full.startsWith(publicDir+path.sep)) return fail(res,403,'Acesso negado.'); try {const ext=path.extname(full).toLowerCase();const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.ico':'image/x-icon'}[ext]||'application/octet-stream'; const stat=fs.statSync(full);res.writeHead(200,{'Content-Type':mime,'Content-Length':stat.size,'Cache-Control':['.png','.jpg','.jpeg'].includes(ext)?'public, max-age=86400':'no-cache'});fs.createReadStream(full).pipe(res);}catch{fail(res,404,'Arquivo não encontrado.');}}
-function exportCsv(){const orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all();const fields=['id','created_at','customer','phone','fulfillment','status','payment','subtotal','discount','delivery_fee','total','coupon'];return '\ufeff'+fields.join(';')+'\r\n'+orders.map(o=>fields.map(k=>'"'+String(o[k]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');}
+function exportCsv(){const orders=db.prepare('SELECT * FROM orders ORDER BY id DESC').all();const fields=['id','created_at','customer','phone','fulfillment','neighborhood','status','payment','subtotal','discount','delivery_fee','total','coupon'];return '\ufeff'+fields.join(';')+'\r\n'+orders.map(o=>fields.map(k=>'"'+String(o[k]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');}
 async function handle(req,res){
   finalizeDueDeliveries();
   const url=new URL(req.url,'http://localhost'); const p=url.pathname;
@@ -315,7 +316,9 @@ async function handle(req,res){
     if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');
     if(tableMode){const code=Number.isInteger(tableNumber)&&tableNumber>=1&&tableNumber<=TABLE_COUNT?db.prepare('SELECT token FROM table_codes WHERE table_number=?').get(tableNumber):null;if(!code||code.token!==tableCode)return fail(res,403,'QR Code da mesa inválido.');}
     if(payment==='InfinitePay'&&!infinitePayReady(s.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
-    if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
+    if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe a rua e o número para entrega.');
+    const neighborhood=fulfillment==='delivery'?deliveryNeighborhood(s,clean(b.neighborhood)):null;
+    if(fulfillment==='delivery'&&!neighborhood)return fail(res,400,'Selecione um bairro atendido para calcular a entrega.');
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>40)return fail(res,400,'Carrinho inválido.');
     let subtotal=0; const items=[];
     for(const entry of b.items){
@@ -334,14 +337,14 @@ async function handle(req,res){
       items.push({productId:product.id,name:product.name,qty,unitPrice:unit,lineTotal,extras:selected,components:combo?.components||[],note:clean(entry.note).slice(0,120),image:product.image});
     }
     const couponCode=tableMode?'':clean(b.coupon).toUpperCase();const coupon=couponCode?db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(couponCode):null;if(couponCode&&!coupon)return fail(res,400,'Cupom inválido.');
-    const discount=coupon?Math.round(subtotal*coupon.percent/100):0;const fee=fulfillment==='delivery'&&subtotal<Number(s.freeDeliveryAbove)?Number(s.deliveryFee):0;const total=subtotal-discount+fee;const token=randomBytes(18).toString('hex');const stamp=now();
+    const discount=coupon?Math.round(subtotal*coupon.percent/100):0;const fee=neighborhood?.fee||0;const total=subtotal-discount+fee;const token=randomBytes(18).toString('hex');const stamp=now();
     const cashChangeFor=payment==='Dinheiro na entrega'?Math.round(Number(b.cashChangeFor||0)*100):0;
     if(payment==='Dinheiro na entrega'&&(!Number.isSafeInteger(cashChangeFor)||cashChangeFor<0||cashChangeFor>10000000||cashChangeFor>0&&cashChangeFor<total))return fail(res,400,'Informe um valor para troco igual ou maior que o total.');
     const onlinePayment=payment==='InfinitePay'||payment==='InfinitePay Demo';
     const status=onlinePayment?'awaiting_payment':'preparing';
     let tableSessionId=null;
     if(tableMode){db.prepare("INSERT OR IGNORE INTO table_sessions(table_number,status,responsible,opened_at) VALUES(?,'open',?,?)").run(tableNumber,customer,stamp);const session=db.prepare("SELECT id,status FROM table_sessions WHERE table_number=? AND status IN ('open','billing')").get(tableNumber);if(!session||session.status!=='open')return fail(res,409,'A conta desta mesa está sendo fechada. Fale com a equipe.');tableSessionId=session.id;}
-    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,tableMode?'pay_at_table':payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total),tableMode?tableNumber:null,tableSessionId);
+    const row=db.prepare('INSERT INTO orders (token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id,neighborhood) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,stamp,tableMode?'pay_at_table':payment==='InfinitePay'?'pending':payment==='InfinitePay Demo'?'demo_pending':'pay_on_delivery',cashChangeFor,Math.max(0,cashChangeFor-total),tableMode?tableNumber:null,tableSessionId,neighborhood?.name||'');
     const id=Number(row.lastInsertRowid);const code='#'+String(id).padStart(4,'0');event(id,'created',status==='awaiting_payment'?'Aguardando pagamento InfinitePay.':'Pedido recebido pelo site.');
     if(payment==='InfinitePay Demo')return json(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
     if(payment==='InfinitePay'){
@@ -458,7 +461,7 @@ async function handle(req,res){
       const tmp=path.join(dataDir,'list-printers.ps1');fs.writeFileSync(tmp,'Add-Type -AssemblyName System.Drawing; [System.Drawing.Printing.PrinterSettings]::InstalledPrinters | Sort-Object -Unique | ConvertTo-Json -Compress','utf8');const result=await new Promise(resolve=>{const c=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',tmp],{windowsHide:true});let out='',err='';c.stdout.on('data',b=>out+=b);c.stderr.on('data',b=>err+=b);c.on('close',code=>resolve({code,out,err}));c.on('error',e=>resolve({code:1,out:'',err:e.message}));});if(result.code!==0)return json(res,200,{printers:[],error:result.err.trim()});let names=[];try{const value=JSON.parse(result.out.trim());names=Array.isArray(value)?value:[value];}catch{}return json(res,200,{printers:names});
     }
     if(req.method==='PUT'&&p==='/api/admin/settings'){
-      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
+      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
       const proposed={...allSettings()};
       for(const k of allow){if(!(k in b))continue;const v=clean(b[k]);
         if((k.endsWith('Start')||k.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))return fail(res,400,'Horário inválido.');
@@ -467,7 +470,7 @@ async function handle(req,res){
         if(k==='receiptWidth'&&!['58','80'].includes(v))return fail(res,400,'Largura inválida.');
         if(k==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(v.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
         if(k==='menuCategoryOrder'&&!validCategoryOrder(v,db.prepare('SELECT DISTINCT category FROM products').all().map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
-        if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
+        if(['deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
         proposed[k]=k==='infinitePayHandle'?v.replace(/^\$/,''):v;
       }
       if(!(proposed.breakfastStart<proposed.breakfastEnd&&proposed.holidayBreakfastStart<proposed.holidayBreakfastEnd&&proposed.dinnerStart<proposed.dinnerEnd&&proposed.breakfastEnd<=proposed.dinnerStart&&proposed.holidayBreakfastEnd<=proposed.dinnerStart))return fail(res,400,'Os horários devem estar em ordem, sem sobreposição.');

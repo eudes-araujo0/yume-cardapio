@@ -12,6 +12,7 @@ import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
 import { TABLE_COUNT } from '../table-config.js';
 import { validCategoryOrder } from '../menu-order.js';
+import { deliveryNeighborhood,deliveryNeighborhoods } from '../delivery-zones.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
@@ -51,7 +52,7 @@ function catalogOut(rows,period=null){
 const orderOut=(o,priv=false)=>{
   if(!o)return null;
   const result={...o,items:typeof o.items==='string'?JSON.parse(o.items):o.items,code:'#'+String(o.id).padStart(4,'0')};
-  if(!priv){delete result.token;delete result.phone;delete result.address;delete result.reference;}
+  if(!priv){delete result.token;delete result.phone;delete result.address;delete result.neighborhood;delete result.reference;}
   return result;
 };
 const settings=async()=>Object.fromEntries((await query('SELECT key,value FROM settings')).map(row=>[row.key,row.value]));
@@ -165,7 +166,7 @@ async function markPaymentPaid(order,transactionNsu,slug,receiptUrl=''){
   return rows.length>0;
 }
 function exportCsv(orders){
-  const fields=['id','created_at','customer','phone','fulfillment','status','payment','subtotal','discount','delivery_fee','total','coupon'];
+  const fields=['id','created_at','customer','phone','fulfillment','neighborhood','status','payment','subtotal','discount','delivery_fee','total','coupon'];
   return '\ufeff'+fields.join(';')+'\r\n'+orders.map(order=>fields.map(key=>'"'+String(order[key]??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
 }
 async function publicRoutes(req,res,path,url){
@@ -192,7 +193,7 @@ async function publicRoutes(req,res,path,url){
       await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
       await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
     return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured:infinitePayReady(current.infinitePayHandle),
-      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,deliveryFee:Number(current.deliveryFee),freeDeliveryAbove:Number(current.freeDeliveryAbove),estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto',menuCategoryOrder:current.menuCategoryOrder},products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
+      settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto',menuCategoryOrder:current.menuCategoryOrder},deliveryNeighborhoods:deliveryNeighborhoods(current),products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
   }
   if(req.method==='POST'&&path==='/api/coupon'){
     const input=await body(req),rows=await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[clean(input.code).toUpperCase()]);
@@ -210,6 +211,8 @@ async function publicRoutes(req,res,path,url){
     }
     if(payment==='InfinitePay'&&!infinitePayReady(current.infinitePayHandle))return fail(res,409,'InfinitePay aguarda a chave da API no servidor para ser ativada.');
     if(fulfillment==='delivery'&&address.length<8)return fail(res,400,'Informe o endereço completo para entrega.');
+    const neighborhood=fulfillment==='delivery'?deliveryNeighborhood(current,clean(input.neighborhood)):null;
+    if(fulfillment==='delivery'&&!neighborhood)return fail(res,400,'Selecione um bairro atendido para calcular a entrega.');
     if(!Array.isArray(input.items)||!input.items.length||input.items.length>40)return fail(res,400,'Carrinho inválido.');
     const ids=[...new Set(input.items.map(item=>Number(item.productId)))];
     const available=await query("SELECT * FROM products WHERE active=1 AND quote_only=0 AND period IN ($1,'both') AND id=ANY($2::int[])",[period,ids]);
@@ -241,7 +244,7 @@ async function publicRoutes(req,res,path,url){
     const coupons=couponCode?await query('SELECT * FROM coupons WHERE code=$1 AND active=1',[couponCode]):[];
     if(couponCode&&!coupons.length)return fail(res,400,'Cupom inválido.');
     const coupon=coupons[0],discount=coupon?Math.round(subtotal*coupon.percent/100):0;
-    const fee=fulfillment==='delivery'&&subtotal<Number(current.freeDeliveryAbove)?Number(current.deliveryFee):0;
+    const fee=neighborhood?.fee||0;
     const total=subtotal-discount+fee,token=randomBytes(18).toString('hex'),stamp=now();
     const cashChangeFor=payment==='Dinheiro na entrega'?Math.round(Number(input.cashChangeFor||0)*100):0;
     if(payment==='Dinheiro na entrega'&&(!Number.isSafeInteger(cashChangeFor)||cashChangeFor<0||cashChangeFor>10000000||cashChangeFor>0&&cashChangeFor<total))return fail(res,400,'Informe um valor para troco igual ou maior que o total.');
@@ -255,8 +258,8 @@ async function publicRoutes(req,res,path,url){
       tableSessionId=session.id;
     }
     const rows=await query(`WITH new_order AS (
-      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id)
-      SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$21,$22,$24,$23
+      INSERT INTO orders(token,customer,phone,fulfillment,address,reference,payment,notes,period,status,items,subtotal,discount,delivery_fee,total,coupon,created_at,updated_at,payment_status,cash_change_for,cash_change_due,table_number,table_session_id,neighborhood)
+      SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$21,$22,$24,$23,$25
       WHERE $23::integer IS NULL OR EXISTS(SELECT 1 FROM table_sessions WHERE id=$23 AND status='open' FOR UPDATE)
       RETURNING id
     ), print AS (
@@ -266,7 +269,7 @@ async function publicRoutes(req,res,path,url){
       INSERT INTO events(order_id,event,detail,created_at)
       SELECT id,'created',$20,$17 FROM new_order RETURNING id
     ) SELECT id FROM new_order`,
-      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':tableMode?`Pedido da mesa ${tableNumber} recebido e enviado à cozinha.`:'Pedido recebido e preparo iniciado.',cashChangeFor,Math.max(0,cashChangeFor-total),tableSessionId,tableMode?tableNumber:null]);
+      [token,customer,phone,fulfillment,address,reference,payment,notes,period,status,JSON.stringify(items),subtotal,discount,fee,total,coupon?.code||'',stamp,paymentStatus,online,online?'Aguardando pagamento online.':tableMode?`Pedido da mesa ${tableNumber} recebido e enviado à cozinha.`:'Pedido recebido e preparo iniciado.',cashChangeFor,Math.max(0,cashChangeFor-total),tableSessionId,tableMode?tableNumber:null,neighborhood?.name||'']);
     if(!rows.length)return fail(res,409,'A conta desta mesa foi fechada. Atualize o cardápio.');
     const id=rows[0].id,code='#'+String(id).padStart(4,'0');
     if(payment==='InfinitePay Demo')return send(res,201,{id,token,code,paymentUrl:`/pagamento-demo?pedido=${id}&chave=${token}`});
@@ -658,7 +661,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,200,{printerName:current.printerName,receiptWidth:current.receiptWidth,available:printers.includes(current.printerName)});
   }
   if(req.method==='PUT'&&path==='/api/admin/settings'){
-    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFee','freeDeliveryAbove','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
+    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
     const proposed={...await settings()},entries=[];
     for(const key of allowed){
       if(!(key in input))continue;
@@ -669,7 +672,7 @@ async function adminRoutes(req,res,path,url){
       if(key==='receiptWidth'&&!['58','80'].includes(value))return fail(res,400,'Largura inválida.');
       if(key==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(value.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
       if(key==='menuCategoryOrder'&&!validCategoryOrder(value,(await query('SELECT DISTINCT category FROM products')).map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
-      if(['deliveryFee','freeDeliveryAbove','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
+      if(['deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
       proposed[key]=key==='infinitePayHandle'?value.replace(/^\$/,''):value;entries.push([key,proposed[key]]);
     }
     if(!(proposed.breakfastStart<proposed.breakfastEnd&&proposed.holidayBreakfastStart<proposed.holidayBreakfastEnd&&proposed.dinnerStart<proposed.dinnerEnd&&proposed.breakfastEnd<=proposed.dinnerStart&&proposed.holidayBreakfastEnd<=proposed.dinnerStart))return fail(res,400,'Os horários devem estar em ordem, sem sobreposição.');

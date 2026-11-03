@@ -33,6 +33,7 @@ function orderSummary(order){
     `Cliente: ${order.customer}`,
     `Telefone: ${order.phone||'não informado'}`,
     `Atendimento: ${{delivery:'Entrega',pickup:'Retirada',table:`Mesa ${order.table_number||''}`}[order.fulfillment]||order.fulfillment}`,
+    ...(order.neighborhood?[`Bairro: ${order.neighborhood}`]:[]),
     ...(order.address?[`Endereço: ${order.address}`]:[]),
     ...(order.reference?[`Referência: ${order.reference}`]:[]),
     '',
@@ -72,7 +73,7 @@ export async function queueOnlinePaymentEmail(order){
     label:'PEDIDO ONLINE · PAGAMENTO CONFIRMADO',
     title:`Venda ${orderCode(order.id)} confirmada`,
     description:'Pagamento aprovado pela InfinitePay. Confira os produtos e o valor registrado.',
-    facts:[['Cliente',order.customer],['Atendimento',order.fulfillment==='delivery'?'Entrega':'Retirada'],['Recebido em',date(order.created_at)],['Transação',order.transaction_nsu||'Consulte a InfinitePay'],...(order.address?[['Endereço',order.address]]:[])],
+    facts:[['Cliente',order.customer],['Atendimento',order.fulfillment==='delivery'?'Entrega':'Retirada'],['Recebido em',date(order.created_at)],['Transação',order.transaction_nsu||'Consulte a InfinitePay'],...(order.neighborhood?[['Bairro',order.neighborhood]]:[]),...(order.address?[['Endereço',order.address]]:[])],
     orders:[order],totalLabel:'TOTAL RECEBIDO',total:order.total,
     footer:'Resumo da venda para controle interno. Não substitui nota fiscal nem o comprovante da operadora.'
   }));

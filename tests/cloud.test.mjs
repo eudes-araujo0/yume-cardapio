@@ -33,6 +33,10 @@ async function request(method,path,payload,cookie=''){
 let response=await request('GET','/api/bootstrap');
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.ok(response.result.products.length>0);
+assert.equal(response.result.deliveryNeighborhoods.length,12);
+assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='centro').fee,700);
+assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='nova-palmares').fee,1000);
+assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='quilombo-3').fee,1200);
 
 response=await request('POST','/api/admin/login',{password:'senha-de-teste'});
 assert.equal(response.status,200);
@@ -181,12 +185,26 @@ assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.kitchen.status,'awaiting_printer');
 assert.equal((await request('GET',`/api/orders/${demo.id}?token=${demo.token}`)).result.order.status,'preparing');
 
-response=await request('POST','/api/orders',{
-  customer:'Entrega Teste',phone:'81999999999',fulfillment:'delivery',address:'Rua da Paz, 100, Centro',reference:'',
+const deliveryBase={
+  customer:'Entrega Teste',phone:'81999999999',fulfillment:'delivery',address:'Rua da Paz, 100',reference:'',
   payment:'Dinheiro na entrega',cashChangeFor:0,notes:'',items:[{productId:breakfast.id,qty:1,extras:[],note:''}]
-});
+};
+response=await request('POST','/api/orders',{...deliveryBase});
+assert.equal(response.status,400);
+response=await request('POST','/api/orders',{...deliveryBase,neighborhood:'centro'});
 assert.equal(response.status,201,JSON.stringify(response.result));
 const delivery=response.result;
+const savedDelivery=(await query('SELECT * FROM orders WHERE id=$1',[delivery.id]))[0];
+assert.equal(savedDelivery.neighborhood,'Centro');
+assert.equal(savedDelivery.delivery_fee,700);
+assert.equal(savedDelivery.total,savedDelivery.subtotal-savedDelivery.discount+700);
+for(const [neighborhood,fee,name] of [['nova-palmares',1000,'Nova Palmares'],['quilombo-3',1200,'Quilombo 3']]){
+  const created=await request('POST','/api/orders',{...deliveryBase,neighborhood});
+  assert.equal(created.status,201,JSON.stringify(created.result));
+  const saved=(await query('SELECT * FROM orders WHERE id=$1',[created.result.id]))[0];
+  assert.equal(saved.delivery_fee,fee);
+  assert.equal(saved.neighborhood,name);
+}
 response=await request('PATCH',`/api/admin/orders/${delivery.id}/status`,{status:'on_the_way'},cookie);
 assert.equal(response.status,200);
 assert.ok((await request('GET',`/api/orders/${delivery.id}?token=${delivery.token}`)).result.order.dispatched_at);

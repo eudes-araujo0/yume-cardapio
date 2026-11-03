@@ -7,7 +7,7 @@ import { suggestedCategoryOrder } from '../menu-order.js';
 export const defaultSettings = {
   breakfastStart:'06:30',breakfastEnd:'09:30',holidayBreakfastStart:'07:00',holidayBreakfastEnd:'10:00',
   dinnerStart:'18:00',dinnerEnd:'23:00',periodOverride:'auto',openOrders:'true',
-  deliveryFee:'700',freeDeliveryAbove:'12000',estimatedMinutes:'35',
+  deliveryFee:'700',freeDeliveryAbove:'12000',deliveryFeeNear:'700',deliveryFeeMiddle:'1000',deliveryFeeFar:'1200',estimatedMinutes:'35',
   banner:'Sabores que encontram histórias.',printMode:'windows',printerName:'',receiptWidth:'80',
   fiscalProvider:'',fiscalEnabled:'false',infinitePayHandle:'eudes-junior12',menuCategoryOrder:JSON.stringify(suggestedCategoryOrder)
 };
@@ -49,6 +49,7 @@ export const schema=[
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_change_for INTEGER DEFAULT 0`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_change_due INTEGER DEFAULT 0`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispatched_at TEXT DEFAULT ''`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS neighborhood TEXT DEFAULT ''`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS panel_hidden_at TEXT DEFAULT ''`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_number INTEGER`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_session_id INTEGER`,

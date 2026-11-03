@@ -53,6 +53,7 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   field('Cliente', order.customer);
   if (order.phone) field('Telefone', order.phone);
   if (order.fulfillment === 'delivery') {
+    if (order.neighborhood) field('Bairro', order.neighborhood);
     field('Endereço', order.address);
     if (order.reference) field('Referência', order.reference);
   }
