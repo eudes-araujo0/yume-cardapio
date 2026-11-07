@@ -295,6 +295,8 @@
 @media(max-width:760px){.archive-toolbar{align-items:stretch;flex-direction:column}#archive-search{width:100%;min-width:0}}
 .revenue-controls{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
 .admin-sidebar nav{min-height:0;overflow-y:auto;scrollbar-width:thin}
+.admin-sidebar nav button #tables-badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:50px;background:#bd5947;color:#fff;line-height:1;font-weight:700}
+.admin-sidebar nav button #tables-badge.awaiting-payment{background:#e7b748;color:#2f2818}
 .revenue-tabs{display:flex;gap:8px;flex-wrap:wrap}
 .revenue-tabs button,.revenue-date button{border:1px solid #dcded5;background:#fff;color:#364638;padding:11px 16px;font-size:11px;font-weight:700}
 .revenue-tabs button.active{background:#263d2e;border-color:#263d2e;color:#fff}

@@ -3,8 +3,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../public/admin.js', import.meta.url), 'utf8').split('function categoryOrder(){')[0];
-const context = { document: { querySelector: () => null, addEventListener: () => {} } };
-vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive, renderTables, whatsAppPhone, whatsAppMessage };`, context);
+const elements = Object.fromEntries(['#online-badge','#tables-badge','#archive-badge','#admin-clock','#download-app'].map(selector=>[selector,{
+  textContent: '', title: '', classList: { classes: new Set(), toggle(name,force){ if(force)this.classes.add(name);else this.classes.delete(name); }, contains(name){ return this.classes.has(name); } }
+}]));
+const context = { document: { querySelector: selector => elements[selector]||null, addEventListener: () => {} } };
+vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage };`, context);
 
 const makeOrder = (id, fulfillment, status) => ({
   id,
@@ -22,7 +25,7 @@ const makeOrder = (id, fulfillment, status) => ({
   kitchen: { status: 'pending' }
 });
 
-const { state, renderOrders, renderArchive, renderTables, whatsAppPhone, whatsAppMessage } = context.board;
+const { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage } = context.board;
 state.data = {
   todayOrders: [
     makeOrder(1, 'delivery', 'received'),
@@ -40,6 +43,8 @@ state.data = {
   jobs: [],
   tableHistory: [],
   cloudMode: true,
+  localTime: '12:00',
+  appDownloadAvailable: false,
   settings: {}
 };
 
@@ -81,5 +86,14 @@ assert.match(tables, /data-table-pay="2"/);
 assert.match(tables, /data-table-close="1"/);
 assert.ok(tables.indexOf('occupied-table-2') < tables.indexOf('occupied-table-1'));
 assert.ok(tables.indexOf('occupied-tables') < tables.indexOf('tables-grid'));
+updateDashboardUi(false,false);
+assert.equal(elements['#tables-badge'].textContent,2);
+assert.equal(elements['#tables-badge'].classList.contains('awaiting-payment'),true);
+assert.match(elements['#tables-badge'].title,/1 mesa\(s\) aguardando pagamento/);
+state.data.occupiedTableCount=0;
+state.data.billingTableCount=0;
+updateDashboardUi(false,false);
+assert.equal(elements['#tables-badge'].textContent,0);
+assert.equal(elements['#tables-badge'].classList.contains('awaiting-payment'),false);
 
 console.log('Pedidos online e mesas presenciais exibem ações e estados corretos.');

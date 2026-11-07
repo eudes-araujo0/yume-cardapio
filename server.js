@@ -409,8 +409,8 @@ async function handle(req,res){
       const today=localStamp().date,groups=liveOrderGroups(today,view==='orders_archive');
       const accepted=groups.todayFinancialOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status));
       const revenue=accepted.reduce((sum,o)=>sum+o.total,0);
-      const occupiedTableCount=db.prepare("SELECT COUNT(*) AS count FROM table_sessions WHERE status IN ('open','billing')").get().count;
-      const live={todayOrders:groups.todayOrders,occupiedTableCount,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length},localDate:today};
+      const tableCounts=db.prepare("SELECT COUNT(*) AS occupied, COALESCE(SUM(CASE WHEN status='billing' THEN 1 ELSE 0 END),0) AS billing FROM table_sessions WHERE status IN ('open','billing')").get();
+      const live={todayOrders:groups.todayOrders,occupiedTableCount:tableCounts.occupied,billingTableCount:tableCounts.billing,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length},localDate:today};
       if(view==='orders_archive')live.archiveOrders=groups.archiveOrders;
       if(['orders_in_person','tables'].includes(view))live.tables=tableDashboard(req);
       if(['printing','tables'].includes(view))live.jobs=db.prepare('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80').all();

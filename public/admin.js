@@ -44,8 +44,11 @@ function updateDashboardUi(render,animate){
   const active=(state.data.todayOrders||[]).filter(order=>!['delivered','cancelled'].includes(order.status));
   $('#online-badge').textContent=active.filter(order=>order.fulfillment!=='table').length;
   const occupied=Number(state.data.occupiedTableCount??state.data.tables?.filter(table=>table.session).length??0);
-  $('#tables-badge').textContent=occupied;
-  $('#tables-badge').classList.toggle('hidden',occupied===0);
+  const billing=Number(state.data.billingTableCount??state.data.tables?.filter(table=>table.session?.status==='billing').length??0);
+  const tablesBadge=$('#tables-badge');
+  tablesBadge.textContent=occupied;
+  tablesBadge.classList.toggle('awaiting-payment',billing>0);
+  tablesBadge.title=billing?`${billing} mesa(s) aguardando pagamento`:'Nenhuma mesa aguardando pagamento';
   $('#archive-badge').textContent=(state.data.archiveOrders||[]).length;
   $('#admin-clock').textContent=`Palmares · ${state.data.localTime}`;
   $('#download-app').classList.toggle('hidden',!state.data.appDownloadAvailable);

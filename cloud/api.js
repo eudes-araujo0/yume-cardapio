@@ -527,10 +527,10 @@ async function adminRoutes(req,res,path,url){
     await retryOwnerEmails(1);
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const today=localStamp().date,includeArchive=view==='orders_archive';
-    const [groups,current,specialDates,occupiedRows]=await Promise.all([liveOrderGroups(today,includeArchive),settings(),dates(),query("SELECT COUNT(*) AS count FROM table_sessions WHERE status IN ('open','billing')")]);
+    const [groups,current,specialDates,occupiedRows]=await Promise.all([liveOrderGroups(today,includeArchive),settings(),dates(),query("SELECT COUNT(*) AS occupied, COALESCE(SUM(CASE WHEN status='billing' THEN 1 ELSE 0 END),0) AS billing FROM table_sessions WHERE status IN ('open','billing')")]);
     const accepted=groups.todayFinancialOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0);
-    const live={todayOrders:groups.todayOrders,occupiedTableCount:Number(occupiedRows[0]?.count||0),metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length},localDate:today};
+    const live={todayOrders:groups.todayOrders,occupiedTableCount:Number(occupiedRows[0]?.occupied||0),billingTableCount:Number(occupiedRows[0]?.billing||0),metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length},localDate:today};
     if(includeArchive)live.archiveOrders=groups.archiveOrders;
     if(['orders_in_person','tables'].includes(view))live.tables=await tableDashboard(req);
     if(['printing','tables'].includes(view))live.jobs=await query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80');
