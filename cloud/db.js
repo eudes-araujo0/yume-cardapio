@@ -14,6 +14,8 @@ export const defaultSettings = {
 
 let client;
 let initialization;
+// Increment this key whenever schema migrations or startup data fixes change.
+const schemaVersion='schema_ready_20261106';
 export function query(statement,values=[]){
   if(!client){
     if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL da Neon não configurada.');
@@ -95,6 +97,11 @@ export const schema=[
 export async function ensureDatabase(){
   if(initialization)return initialization;
   initialization=(async()=>{
+    try{
+      if((await query('SELECT value FROM settings WHERE key=$1',[schemaVersion])).length)return;
+    }catch(error){
+      if(error.code!=='42P01')throw error;
+    }
     for(const statement of schema)await query(statement);
     for(let number=1;number<=TABLE_COUNT;number++)await query('INSERT INTO table_codes(table_number,token) VALUES($1,$2) ON CONFLICT(table_number) DO NOTHING',[number,randomBytes(24).toString('hex')]);
     const defaults=Object.entries(defaultSettings);
@@ -149,6 +156,7 @@ export async function ensureDatabase(){
     await query("UPDATE products SET description='Suco gelado de polpa. Escolha seu sabor favorito.' WHERE name='Suco de polpa' AND description='Suco gelado de polpa. Consulte os sabores disponíveis.'");
     await query("UPDATE products SET description='Suco de polpa gelado. Escolha seu sabor favorito.' WHERE name='Suco de polpa · copo' AND description='Suco de polpa gelado. Consulte os sabores disponíveis.'");
     await query("INSERT INTO coupons(code,percent,active) VALUES('YUME10',10,1) ON CONFLICT(code) DO NOTHING");
+    await query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING',[schemaVersion,'true']);
   })().catch(error=>{initialization=null;throw error;});
   return initialization;
 }

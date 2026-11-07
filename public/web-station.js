@@ -158,7 +158,7 @@ async function claimNext() {
   state.busy = true;
   try {
     const result = await api('/api/admin/prints/claim', { method: 'POST', body: JSON.stringify({ printerName: method() === 'usb' ? `Estação web · ${deviceName(state.usbDevice)}` : 'Estação web · diálogo', width: el('station-width').value }) });
-    if (!result.job) { await refresh(); return; }
+    if (!result.job) return;
     state.current = result; state.recovered = false; saveCurrent(); renderCurrent();
     if (method() === 'usb') {
       try { await sendUsb(result.receipt); }
@@ -243,6 +243,9 @@ if (navigator.usb) navigator.usb.addEventListener('disconnect', event => {
   } catch { showLogin(); }
 })();
 setInterval(() => {
+  if (!el('station-app').classList.contains('hidden') && state.connected) claimNext();
+}, 15000);
+setInterval(() => {
   if (el('station-app').classList.contains('hidden')) return;
-  refresh().then(() => claimNext()).catch(error => { if (error.message.includes('administrativo')) showLogin(); });
-}, 5000);
+  refresh().catch(error => { if (error.message.includes('administrativo')) showLogin(); });
+}, 60000);

@@ -409,7 +409,8 @@ async function handle(req,res){
       const today=localStamp().date,groups=liveOrderGroups(today,view==='orders_archive');
       const accepted=groups.todayFinancialOrders.filter(o=>!['cancelled','awaiting_payment'].includes(o.status));
       const revenue=accepted.reduce((sum,o)=>sum+o.total,0);
-      const live={todayOrders:groups.todayOrders,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length},localDate:today};
+      const occupiedTableCount=db.prepare("SELECT COUNT(*) AS count FROM table_sessions WHERE status IN ('open','billing')").get().count;
+      const live={todayOrders:groups.todayOrders,occupiedTableCount,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length},localDate:today};
       if(view==='orders_archive')live.archiveOrders=groups.archiveOrders;
       if(['orders_in_person','tables'].includes(view))live.tables=tableDashboard(req);
       if(['printing','tables'].includes(view))live.jobs=db.prepare('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80').all();
@@ -463,7 +464,7 @@ async function handle(req,res){
       const tmp=path.join(dataDir,'list-printers.ps1');fs.writeFileSync(tmp,'Add-Type -AssemblyName System.Drawing; [System.Drawing.Printing.PrinterSettings]::InstalledPrinters | Sort-Object -Unique | ConvertTo-Json -Compress','utf8');const result=await new Promise(resolve=>{const c=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',tmp],{windowsHide:true});let out='',err='';c.stdout.on('data',b=>out+=b);c.stderr.on('data',b=>err+=b);c.on('close',code=>resolve({code,out,err}));c.on('error',e=>resolve({code:1,out:'',err:e.message}));});if(result.code!==0)return json(res,200,{printers:[],error:result.err.trim()});let names=[];try{const value=JSON.parse(result.out.trim());names=Array.isArray(value)?value:[value];}catch{}return json(res,200,{printers:names});
     }
     if(req.method==='PUT'&&p==='/api/admin/settings'){
-      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
+      const b=await body(req),allow=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder','whatsappPickupTemplate','whatsappDeliveryTemplate'];
       const proposed={...allSettings()};
       for(const k of allow){if(!(k in b))continue;const v=clean(b[k]);
         if((k.endsWith('Start')||k.endsWith('End'))&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))return fail(res,400,'Horário inválido.');
@@ -472,6 +473,7 @@ async function handle(req,res){
         if(k==='receiptWidth'&&!['58','80'].includes(v))return fail(res,400,'Largura inválida.');
         if(k==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(v.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
         if(k==='menuCategoryOrder'&&!validCategoryOrder(v,db.prepare('SELECT DISTINCT category FROM products').all().map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
+        if(k.startsWith('whatsapp')&&(!v||v.length>800))return fail(res,400,'A mensagem do WhatsApp deve ter entre 1 e 800 caracteres.');
         if(['deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes'].includes(k)&&(!/^\d+$/.test(v)||Number(v)>100000))return fail(res,400,'Valor inválido.');
         proposed[k]=k==='infinitePayHandle'?v.replace(/^\$/,''):v;
       }

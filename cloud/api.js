@@ -527,10 +527,10 @@ async function adminRoutes(req,res,path,url){
     await retryOwnerEmails(1);
     await query("UPDATE print_jobs SET status='error',error='Envio interrompido. Confira a impressora antes de reenviar.' WHERE status='printing' AND claimed_at<>'' AND ((printer LIKE 'Estação web%' AND claimed_at<$2) OR (printer NOT LIKE 'Estação web%' AND claimed_at<$1))",[new Date(Date.now()-3*60_000).toISOString(),new Date(Date.now()-15*60_000).toISOString()]);
     const today=localStamp().date,includeArchive=view==='orders_archive';
-    const [groups,current,specialDates]=await Promise.all([liveOrderGroups(today,includeArchive),settings(),dates()]);
+    const [groups,current,specialDates,occupiedRows]=await Promise.all([liveOrderGroups(today,includeArchive),settings(),dates(),query("SELECT COUNT(*) AS count FROM table_sessions WHERE status IN ('open','billing')")]);
     const accepted=groups.todayFinancialOrders.filter(order=>!['cancelled','awaiting_payment'].includes(order.status));
     const revenue=accepted.reduce((sum,order)=>sum+order.total,0);
-    const live={todayOrders:groups.todayOrders,metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length},localDate:today};
+    const live={todayOrders:groups.todayOrders,occupiedTableCount:Number(occupiedRows[0]?.count||0),metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:groups.todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length},localDate:today};
     if(includeArchive)live.archiveOrders=groups.archiveOrders;
     if(['orders_in_person','tables'].includes(view))live.tables=await tableDashboard(req);
     if(['printing','tables'].includes(view))live.jobs=await query('SELECT j.*,o.customer,ts.table_number FROM print_jobs j LEFT JOIN orders o ON o.id=j.order_id LEFT JOIN table_sessions ts ON ts.id=j.table_session_id ORDER BY j.id DESC LIMIT 80');
@@ -650,7 +650,7 @@ async function adminRoutes(req,res,path,url){
   }
   if(req.method==='GET'&&path==='/api/admin/printers'){
     const current=await settings(),rows=await query('SELECT station_id,host,printers,last_seen FROM printer_agents ORDER BY last_seen DESC LIMIT 10');
-    const stations=rows.map(row=>({id:row.station_id,host:row.host,lastSeen:row.last_seen,online:Date.now()-Date.parse(row.last_seen)<20_000,printers:JSON.parse(row.printers||'[]')}));
+    const stations=rows.map(row=>({id:row.station_id,host:row.host,lastSeen:row.last_seen,online:Date.now()-Date.parse(row.last_seen)<75_000,printers:JSON.parse(row.printers||'[]')}));
     const printers=[...new Set(stations.filter(station=>station.online).flatMap(station=>station.printers))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
     return send(res,200,{printers,stations,selected:current.printerName,error:stations.some(station=>station.online)?'':'Abra o aplicativo Yume Estação no Windows para detectar as impressoras.'});
   }
@@ -663,7 +663,7 @@ async function adminRoutes(req,res,path,url){
     return send(res,200,{printerName:current.printerName,receiptWidth:current.receiptWidth,available:printers.includes(current.printerName)});
   }
   if(req.method==='PUT'&&path==='/api/admin/settings'){
-    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder'];
+    const input=await body(req),allowed=['breakfastStart','breakfastEnd','holidayBreakfastStart','holidayBreakfastEnd','dinnerStart','dinnerEnd','periodOverride','deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes','openOrders','banner','printMode','printerName','receiptWidth','infinitePayHandle','menuCategoryOrder','whatsappPickupTemplate','whatsappDeliveryTemplate'];
     const proposed={...await settings()},entries=[];
     for(const key of allowed){
       if(!(key in input))continue;
@@ -674,6 +674,7 @@ async function adminRoutes(req,res,path,url){
       if(key==='receiptWidth'&&!['58','80'].includes(value))return fail(res,400,'Largura inválida.');
       if(key==='infinitePayHandle'&&!/^[a-z0-9][a-z0-9._-]{2,79}$/i.test(value.replace(/^\$/,'')))return fail(res,400,'InfiniteTag inválida.');
       if(key==='menuCategoryOrder'&&!validCategoryOrder(value,(await query('SELECT DISTINCT category FROM products')).map(row=>row.category)))return fail(res,400,'Atualize o painel e confira as categorias antes de salvar a ordem.');
+      if(key.startsWith('whatsapp')&&(!value||value.length>800))return fail(res,400,'A mensagem do WhatsApp deve ter entre 1 e 800 caracteres.');
       if(['deliveryFeeNear','deliveryFeeMiddle','deliveryFeeFar','estimatedMinutes'].includes(key)&&(!/^\d+$/.test(value)||Number(value)>100000))return fail(res,400,'Valor inválido.');
       proposed[key]=key==='infinitePayHandle'?value.replace(/^\$/,''):value;entries.push([key,proposed[key]]);
     }
@@ -787,7 +788,7 @@ export default async function handleCloudApi(req,res){
     }
     if(!path.startsWith('/api/'))return fail(res,404,'Rota não encontrada.');
     await ensureDatabase();
-    await finalizeDueDeliveries();
+    if(req.method==='GET'&&(/^\/api\/orders\/\d+$/.test(path)||path==='/api/admin/dashboard'||path==='/api/admin/dashboard/live'))await finalizeDueDeliveries();
     if((req.method==='GET'&&(/^\/api\/orders\/\d+$/.test(path)||path==='/api/admin/dashboard'||path==='/api/admin/dashboard/live'))||(req.method==='POST'&&/^\/api\/orders\/\d+\/pay$/.test(path)))await expirePendingPayments();
     const result=await publicRoutes(req,res,path,url);
     if(result!==null)return result;

@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../public/admin.js', import.meta.url), 'utf8').split('function renderTables(){')[0];
-const context = { document: { querySelector: () => null } };
-vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive };`, context);
+const source = readFileSync(new URL('../public/admin.js', import.meta.url), 'utf8').split('function categoryOrder(){')[0];
+const context = { document: { querySelector: () => null, addEventListener: () => {} } };
+vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive, renderTables, whatsAppPhone, whatsAppMessage };`, context);
 
 const makeOrder = (id, fulfillment, status) => ({
   id,
   code: `#${String(id).padStart(4, '0')}`,
   customer: `Cliente ${id}`,
+  phone: '81991588035',
   created_at: '2026-10-30T12:00:00.000Z',
   fulfillment,
   table_number: fulfillment === 'table' ? 1 : null,
@@ -21,7 +22,7 @@ const makeOrder = (id, fulfillment, status) => ({
   kitchen: { status: 'pending' }
 });
 
-const { state, renderOrders, renderArchive } = context.board;
+const { state, renderOrders, renderArchive, renderTables, whatsAppPhone, whatsAppMessage } = context.board;
 state.data = {
   todayOrders: [
     makeOrder(1, 'delivery', 'received'),
@@ -31,7 +32,15 @@ state.data = {
     makeOrder(5, 'table', 'preparing')
   ],
   archiveOrders: [{...makeOrder(6, 'table', 'delivered'), created_at:'2026-10-29T12:00:00.000Z'}],
-  tables: [{ number: 1, session: { id: 1 } }]
+  tables: [
+    { number: 1, session: { id: 1, status: 'open', responsible: 'Ana' }, orderCount: 2, total: 400 },
+    { number: 2, session: { id: 2, status: 'billing', responsible: 'Beto' }, orderCount: 1, total: 900 },
+    { number: 3, session: null, orderCount: 0, total: 0 }
+  ],
+  jobs: [],
+  tableHistory: [],
+  cloudMode: true,
+  settings: {}
 };
 
 state.view = 'orders_online';
@@ -42,7 +51,13 @@ assert.match(online, /#0004/);
 assert.doesNotMatch(online, /#0005/);
 assert.doesNotMatch(online, /#0006/);
 assert.match(online, /data-delete-order="1"/);
+assert.match(online, /data-whatsapp-order="3"/);
+assert.doesNotMatch(online, /data-whatsapp-order="2"/);
 assert.equal((online.match(/class="order-board-column stage-/g) || []).length, 4);
+assert.equal(whatsAppPhone('(81) 9 9158-8035'),'5581991588035');
+assert.equal(whatsAppPhone('123'),'');
+assert.match(whatsAppMessage(state.data.todayOrders[2]), /#0003 da Yume saiu para entrega/);
+assert.match(whatsAppMessage(state.data.todayOrders[2]), /2× Café coado/);
 
 state.view = 'orders_in_person';
 const inPerson = renderOrders();
@@ -57,4 +72,14 @@ const archive = renderArchive();
 assert.match(archive, /#0006/);
 assert.doesNotMatch(archive, /#0001/);
 
-console.log('Quadros online e presenciais separados em quatro etapas.');
+state.view = 'tables';
+const tables = renderTables();
+assert.match(tables, /Mesas presenciais/);
+assert.match(tables, /Mesas ocupadas <span>2<\/span>/);
+assert.match(tables, /Mesa bloqueada para novos clientes/);
+assert.match(tables, /data-table-pay="2"/);
+assert.match(tables, /data-table-close="1"/);
+assert.ok(tables.indexOf('occupied-table-2') < tables.indexOf('occupied-table-1'));
+assert.ok(tables.indexOf('occupied-tables') < tables.indexOf('tables-grid'));
+
+console.log('Pedidos online e mesas presenciais exibem ações e estados corretos.');

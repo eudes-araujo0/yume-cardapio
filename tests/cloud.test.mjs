@@ -6,7 +6,7 @@ process.env.NODE_ENV='test';
 process.env.YUME_ADMIN_PASSWORD='senha-de-teste';
 process.env.YUME_SESSION_SECRET='segredo-longo-apenas-para-este-teste';
 process.env.PUBLIC_BASE_URL='https://www.yumeculinariaoriental.com.br';
-const {setTestClient,query}=await import('../cloud/db.js');
+const {setTestClient,query,ensureDatabase}=await import('../cloud/db.js');
 const {default:handle}=await import('../cloud/api.js');
 const pg=new PGlite();
 const observedQueries=[];
@@ -38,6 +38,10 @@ assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='centro'
 assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='nova-palmares').fee,1000);
 assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='quilombo-3').fee,1200);
 assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='other').fee,1000);
+setTestClient({query:async(sql,params=[])=>{observedQueries.push(sql);return (await pg.query(sql,params)).rows;}});
+observedQueries.length=0;
+await ensureDatabase();
+assert.deepEqual(observedQueries,['SELECT value FROM settings WHERE key=$1'],'Nova instância deve validar a versão do banco sem repetir migrações');
 
 response=await request('POST','/api/admin/login',{password:'senha-de-teste'});
 assert.equal(response.status,200);
@@ -104,7 +108,7 @@ assert.equal(response.result.products,undefined);
 assert.equal(response.result.calendar,undefined);
 assert.equal(response.result.jobs,undefined);
 assert.equal(response.result.metrics.todayOrders,0);
-assert.ok(!observedQueries.some(sql=>/FROM products|FROM coupons|FROM table_sessions|FROM print_jobs j/i.test(sql)),'Atualização de pedidos não deve consultar catálogo, mesas nem histórico de impressão');
+assert.ok(!observedQueries.some(sql=>/FROM products|FROM coupons|SELECT \* FROM table_sessions|FROM table_codes|FROM print_jobs j/i.test(sql)),'Atualização de pedidos não deve consultar catálogo, mesas completas nem histórico de impressão');
 response=await request('GET','/api/admin/dashboard/live?view=printing',undefined,cookie);
 assert.equal(response.status,200,JSON.stringify(response.result));
 assert.equal(response.result.jobs[0].kind,'teste');

@@ -166,6 +166,7 @@ Label 'Prévia textual. Veja a versão com logo em Impressão → Ver comanda, n
 function Show-Error($message) { $status.Text = $message; $status.ForeColor = [System.Drawing.Color]::Firebrick }
 function Get-Orders {
   if (-not $script:authenticated) { return }
+  $script:lastOrdersCheck = [datetime]::UtcNow
   try {
     $data = Invoke-RestMethod -Uri "$script:base/api/admin/dashboard" -WebSession $script:session -TimeoutSec $script:requestTimeout
     $jobs = @($data.jobs)
@@ -217,6 +218,7 @@ function Find-Printers {
 
 function Sync-PrinterAgent {
   if (-not $script:cloudMode -or -not $script:authenticated) { return }
+  $script:lastPrinterSync = [datetime]::UtcNow
   try {
     $names = @(Installed-Printers)
     $fingerprint = $names -join '|'
@@ -258,6 +260,7 @@ function Sync-PrinterAgent {
 function Process-CloudPrint {
   if (-not $script:cloudMode -or -not $script:authenticated -or -not $script:printerReady) { return }
   if ($printers.SelectedIndex -lt 0) { return }
+  $script:lastPrintCheck = [datetime]::UtcNow
   $printerName = [string]$printers.SelectedItem
   $width = ($paper.SelectedItem -split ' ')[0]
   $receiptPath = $null
@@ -417,7 +420,16 @@ $testPrint.Add_Click({
 })
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 5000
-$timer.Add_Tick({ Try-AutoLogin; Sync-PrinterAgent; Get-Orders; Process-CloudPrint })
+$script:lastPrinterSync = [datetime]::MinValue
+$script:lastOrdersCheck = [datetime]::MinValue
+$script:lastPrintCheck = [datetime]::MinValue
+$timer.Add_Tick({
+  Try-AutoLogin
+  $stamp = [datetime]::UtcNow
+  if (($stamp - $script:lastPrinterSync).TotalSeconds -ge 30) { Sync-PrinterAgent }
+  if (($stamp - $script:lastOrdersCheck).TotalSeconds -ge 60) { Get-Orders }
+  if (($stamp - $script:lastPrintCheck).TotalSeconds -ge 15) { Process-CloudPrint }
+})
 $timer.Start()
 $countdownTimer = [System.Windows.Forms.Timer]::new()
 $countdownTimer.Interval = 1000
