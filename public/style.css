@@ -354,12 +354,10 @@
 .occupied-table-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .occupied-table-actions>button{width:100%;min-height:39px}
 .occupied-table-actions>button:first-child{grid-column:1/-1}
-.table-more-actions{grid-column:1/-1;border-top:1px solid #e7ebe4;padding-top:7px}
-.table-more-actions summary{cursor:pointer;color:#667369;font-size:10px;font-weight:700;padding:7px 2px}
-.table-more-actions>div{display:flex;flex-wrap:wrap;gap:7px;padding-top:5px}
-.table-more-actions button{border:1px solid #d9dfd8;background:#fff;color:#314736;padding:8px 10px;font:600 10px var(--font);cursor:pointer}
+.occupied-table-actions button[data-table-close]{border-color:#d7b9a8;background:#fbf5f1;color:#98533a}
+.occupied-table-actions button[data-table-pay]{grid-column:1/-1;background:#e8f0e7;color:#244a31;border-color:#c5d8c4}
 .admin-modal-backdrop.table-manager-open{padding:18px}
-.table-manager-open .admin-modal{width:min(880px,100%);max-height:min(90dvh,920px);padding:0;overscroll-behavior:contain}
+.table-manager-open .admin-modal{width:min(1080px,100%);max-height:min(90dvh,920px);padding:0;overscroll-behavior:contain}
 .table-manager{display:block}
 .table-manager-head{position:sticky;top:0;z-index:3;background:#fff;border-bottom:1px solid #e4e8e0;box-shadow:0 6px 18px #2030240a}
 .table-manager-title{display:flex;justify-content:space-between;align-items:start;gap:16px;padding:23px 28px 15px}
@@ -371,7 +369,7 @@
 .table-manager-total span,.table-manager-total strong{display:block;background:#f5f7f2;padding:11px 14px;min-width:0}
 .table-manager-total strong{background:#e9f1e8;color:#23432f;font:700 21px var(--font)}
 .table-manager-total small{display:block;font:700 9px var(--font);letter-spacing:.08em;text-transform:uppercase;color:#7a877b;margin-bottom:5px}
-.table-manager-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0 28px}
+.table-manager-tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:0;padding:0 28px}
 .table-manager-tabs button{border:0;border-bottom:3px solid transparent;background:transparent;color:#737f73;padding:12px 8px;font:700 11px var(--font);cursor:pointer}
 .table-manager-tabs button.active{border-color:#bb6141;color:#1e3a29}
 .table-manager-tabs button:disabled{opacity:.42;cursor:not-allowed}
@@ -404,9 +402,22 @@
 .table-person-actions{display:flex;flex-wrap:wrap;gap:7px}
 .table-person-actions .btn{min-height:36px;padding:8px 12px}
 .table-manager-history{display:grid;gap:14px}
+.table-manager-history h3 b{display:inline-grid;place-items:center;vertical-align:middle;min-width:23px;height:23px;border-radius:50%;background:#e7eee5;color:#38563f;font:700 11px var(--font)}
+.table-manager-workspace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:25px;align-items:start}
+.table-manager-workspace .table-manager-history{border-left:1px solid #e3e9e1;padding-left:25px;min-width:0}
+.table-manager-workspace .table-manager-orders{max-height:min(55dvh,520px);overflow:auto}
+.table-manager-workspace .table-people-heading{display:block}
+.table-manager-workspace .table-people-heading .btn{margin-top:5px}
+.table-jump-items{display:none}
 .table-manager-footer{position:sticky;bottom:0;z-index:3;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;background:#fff;border-top:1px solid #e1e7df;padding:15px 28px;box-shadow:0 -6px 18px #2030240a}
 .table-manager-footer .btn{min-height:42px}
 .table-manager-footer span{font-size:11px;color:#778478}
+@media(max-width:900px){
+  .table-manager-workspace{grid-template-columns:1fr;gap:26px}
+  .table-manager-workspace .table-manager-history{border-left:0;border-top:1px solid #e3e9e1;padding:23px 0 0;scroll-margin-top:215px}
+  .table-manager-workspace .table-manager-orders{max-height:none;overflow:visible}
+  .table-jump-items{display:block;justify-self:start;border:0;background:#eaf1e8;color:#2a5136;padding:9px 11px;font:700 11px var(--font);cursor:pointer}
+}
 @media(max-width:650px){
   .admin-modal-backdrop.table-manager-open{padding:0}
   .table-manager-open .admin-modal{width:100%;height:100dvh;max-height:100dvh}
