@@ -35,6 +35,11 @@ try{
   let response=await call('POST','/api/admin/login',{password:'test-only-password'});
   assert.equal(response.status,200);
   cookie=response.headers.get('set-cookie').split(';')[0];
+  const monthly=(await call('GET','/api/admin/monthly')).result;
+  assert.equal(monthly.invoices.length,12);
+  assert.equal(monthly.invoices[0].status,'paid_external');
+  assert.equal(monthly.invoices[1].amount,13000);
+  assert.equal(monthly.configured,false);
   const dashboard=(await call('GET','/api/admin/dashboard')).result;
   assert.ok(dashboard.jobs.some(job=>job.order_id===42&&job.status==='printed'),'A migração deve preservar o histórico da fila antiga.');
   const product=dashboard.products.find(item=>item.active&&!item.quoteOnly&&item.period==='breakfast'&&!item.isCombo);
@@ -70,6 +75,25 @@ try{
   assert.equal(history.due,0);
   assert.equal(history.paid,product.price*2);
   assert.equal(history.session.payment_method,'Dividido');
+  const admin=await call('POST','/api/admin/tables/2/items',{productId:product.id,qty:1,extras:[],note:'',responsible:'Mesa dois',print:false});
+  assert.equal(admin.status,201,JSON.stringify(admin.result));
+  assert.equal((await call('POST','/api/admin/tables/2/items',{productId:product.id,qty:1,extras:[],note:'',customer:'Ana dois',print:false})).status,201);
+  let open=(await call('GET','/api/admin/tables/2/detail')).result;
+  const openSession=open.session.id;
+  assert.equal((await call('PATCH',`/api/admin/tables/orders/${admin.result.id}/customer`,{customer:'Bruno dois'})).status,200);
+  assert.equal((await call('POST',`/api/admin/tables/sessions/${openSession}/people/pay`,{name:'Bruno dois',method:'Pix'})).status,409);
+  assert.equal((await call('POST',`/api/admin/tables/sessions/${openSession}/people/close`,{name:'Bruno dois'})).status,200);
+  assert.equal((await call('POST','/api/admin/tables/2/items',{productId:product.id,qty:1,extras:[],note:'',customer:'Bruno dois',print:false})).status,409);
+  response=await call('POST',`/api/admin/tables/sessions/${openSession}/people/pay`,{name:'Bruno dois',method:'Pix'});
+  assert.equal(response.status,200,JSON.stringify(response.result));
+  assert.equal(response.result.tablePaid,false);
+  open=(await call('GET','/api/admin/tables/2/detail')).result;
+  assert.equal(open.session.status,'open');
+  assert.equal(open.paid,product.price);
+  assert.equal(open.due,product.price);
+  const bill=(await call('GET',`/api/admin/tables/sessions/${openSession}/bill`)).result;
+  assert.ok(bill.lines.some(line=>line.style==='paid_item'));
+  assert.equal((await call('POST','/api/admin/tables/2/items',{productId:product.id,qty:1,extras:[],note:'',customer:'Ana dois',print:false})).status,201);
   console.log('Mesa local: conta geral, conta individual, pagamento parcial e quitação OK.');
 }finally{
   child.kill();

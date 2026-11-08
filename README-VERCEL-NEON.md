@@ -13,7 +13,9 @@ Sem uma estação conectada, os pedidos liberados permanecem **Aguardando impres
 
 ## Pagamentos
 
-A InfiniteTag `eudes-junior12` é editável em **Painel > Pagamentos**. Para ativar o checkout online, habilite Checkout Integrado na conta InfinitePay e cadastre `INFINITEPAY_API_KEY` nas variáveis de produção da Vercel. A chave nunca é enviada ao navegador nem salva no painel. Até lá, o cliente só pode escolher dinheiro na entrega ou retirada. O webhook público fica em `/api/payments/infinitepay/webhook`; confirmação verificada inicia preparo e envia a comanda. Para dinheiro, o preparo e a impressão começam na criação do pedido, e o valor de troco informado aparece na comanda.
+A InfiniteTag dos pedidos dos clientes é editável em **Painel > Pagamentos**. `INFINITEPAY_API_KEY` pertence exclusivamente à conta Yume e não deve ser alterada para cobrar o serviço do site. O webhook público dos pedidos fica em `/api/payments/infinitepay/webhook`; confirmação verificada inicia preparo e envia a comanda. Para dinheiro, o preparo e a impressão começam na criação do pedido, e o valor de troco informado aparece na comanda.
+
+**Mensalidades do site:** a aba administrativa apresenta 12 parcelas de R$ 130,00, de novembro de 2026 a outubro de 2027. A primeira consta como paga por fora. Para as próximas, crie uma API Key de Checkout Integrado na conta `$eudes-junior12` e cadastre-a apenas como `YUME_BILLING_INFINITEPAY_API_KEY` na produção da Vercel. Configure `PUBLIC_BASE_URL` com o domínio oficial e faça um redeploy. A cobrança segue para o checkout da InfinitePay e retorna ao painel; o webhook `/api/billing/infinitepay/webhook` só marca a parcela como paga após conferir a transação, o identificador e o valor de R$ 130,00 na API da operadora. As mensalidades ficam em tabela separada e não compõem o faturamento do restaurante.
 
 ## Avisos por e-mail
 

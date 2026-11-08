@@ -28,9 +28,9 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
   const amount = (label, value, style = 'body') => {
     const price = money(value);
     const lineColumns = width === 80 ? columns - 5 : columns;
-    const gap = style === 'item' ? 4 : 1;
+    const gap = ['item','paid_item'].includes(style) ? 4 : 1;
     const available = lineColumns - price.length - gap;
-    if (style === 'item' && normalized(label).length > available) {
+    if (['item','paid_item'].includes(style) && normalized(label).length > available) {
       wrap(label, lineColumns).forEach(x => add(x, style));
       add(price.padStart(lineColumns), style);
       return;
@@ -129,10 +129,14 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
   add(new Date(table.opened_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), 'body');
   if (table.responsible) add(`Responsável: ${normalized(table.responsible)}`);
   rule();
-  for (const order of valid) {
-    add(`PEDIDO #${String(order.id).padStart(4, '0')} · ${normalized(order.customer)}`, 'section');
+  const sorted = account ? [...valid.filter(order => !order.table_payment_id), ...valid.filter(order => order.table_payment_id)] : valid;
+  let paidSection = false;
+  for (const order of sorted) {
+    const alreadyPaid = !!account && !!order.table_payment_id;
+    if (alreadyPaid && !paidSection) { add('ITENS JA PAGOS', 'tag'); paidSection = true; }
+    add(`PEDIDO #${String(order.id).padStart(4, '0')} · ${normalized(order.customer)}${alreadyPaid ? ' · PAGO' : ''}`, 'section');
     for (const item of order.items) {
-      amount(`${item.qty}x ${normalized(item.name)}`, item.lineTotal, 'item');
+      amount(`${item.qty}x ${normalized(item.name)}`, item.lineTotal, alreadyPaid ? 'paid_item' : 'item');
       for (const part of item.components || []) wrap(`  INCLUI ${item.qty*part.qty}x ${part.name}`, columns, '  ').forEach(line => add(line, 'detail'));
       for (const extra of item.extras || []) wrap(`+ ${extra.name}`, columns, '  ').forEach(part => add(part, 'detail'));
     }
