@@ -349,3 +349,81 @@
 .pending-payment-dialog .payment-guidance-content{position:relative}
 .pending-payment-dialog h3{padding-right:18px}
 .pending-payment-close{position:absolute;right:16px;top:15px;border:0;background:none;color:#6c7469;font-size:24px;line-height:1;cursor:pointer}
+
+/* Atendimento de mesas: uma ação por vez, com saldo sempre à vista. */
+.occupied-table-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.occupied-table-actions>button{width:100%;min-height:39px}
+.occupied-table-actions>button:first-child{grid-column:1/-1}
+.table-more-actions{grid-column:1/-1;border-top:1px solid #e7ebe4;padding-top:7px}
+.table-more-actions summary{cursor:pointer;color:#667369;font-size:10px;font-weight:700;padding:7px 2px}
+.table-more-actions>div{display:flex;flex-wrap:wrap;gap:7px;padding-top:5px}
+.table-more-actions button{border:1px solid #d9dfd8;background:#fff;color:#314736;padding:8px 10px;font:600 10px var(--font);cursor:pointer}
+.admin-modal-backdrop.table-manager-open{padding:18px}
+.table-manager-open .admin-modal{width:min(880px,100%);max-height:min(90dvh,920px);padding:0;overscroll-behavior:contain}
+.table-manager{display:block}
+.table-manager-head{position:sticky;top:0;z-index:3;background:#fff;border-bottom:1px solid #e4e8e0;box-shadow:0 6px 18px #2030240a}
+.table-manager-title{display:flex;justify-content:space-between;align-items:start;gap:16px;padding:23px 28px 15px}
+.table-manager-title small{display:block;color:#ab603d;font-size:9px;font-weight:800;letter-spacing:.17em;margin-bottom:5px}
+.table-manager-title h2{font:500 33px/1.1 var(--serif);margin:0}
+.table-manager-title p{color:#798277;font-size:11px;margin:5px 0 0}
+.table-manager-title .icon-close{flex:none}
+.table-manager-total{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px;margin:0 28px 15px;padding:0;background:transparent;font-size:15px;font-weight:700}
+.table-manager-total span,.table-manager-total strong{display:block;background:#f5f7f2;padding:11px 14px;min-width:0}
+.table-manager-total strong{background:#e9f1e8;color:#23432f;font:700 21px var(--font)}
+.table-manager-total small{display:block;font:700 9px var(--font);letter-spacing:.08em;text-transform:uppercase;color:#7a877b;margin-bottom:5px}
+.table-manager-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0 28px}
+.table-manager-tabs button{border:0;border-bottom:3px solid transparent;background:transparent;color:#737f73;padding:12px 8px;font:700 11px var(--font);cursor:pointer}
+.table-manager-tabs button.active{border-color:#bb6141;color:#1e3a29}
+.table-manager-tabs button:disabled{opacity:.42;cursor:not-allowed}
+.table-manager-tabs b{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:50%;background:#e9eee6;font-size:9px;margin-left:3px}
+.table-manager-content{min-height:260px;padding:23px 28px 30px}
+.table-manager-add{border:0;padding:0;gap:13px}
+.table-manager-add h3,.table-manager-history h3{font:500 24px var(--serif);margin:0}
+.table-manager-add>p,.table-manager-history .table-people-heading p,.table-people-heading p{font-size:11px;line-height:1.5;color:#7b857a;margin:5px 0 9px}
+.table-manager-add>input{min-height:46px;border-color:#b8c8b7;font-size:13px}
+.table-change-product{justify-self:start;border:0;background:none;color:#a85436;padding:0;font:700 11px var(--font);cursor:pointer}
+.table-result-label{margin:4px 0;color:#687567;font-size:9px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+.table-product-results{max-height:220px}
+.table-product-result{min-height:48px;align-items:center}
+.table-product-result strong{font-size:12px}
+.table-item-basics{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:12px}
+.table-customer-quick>small{display:block;color:#798579;font-size:10px;margin-bottom:8px}
+.table-customer-quick>div{display:flex;flex-wrap:wrap;gap:7px}
+.table-customer-quick button{border:1px solid #cad9c8;background:#f5f8f3;color:#33533a;padding:7px 10px;font:700 10px var(--font);cursor:pointer}
+.table-item-submit{display:flex;gap:9px;flex-wrap:wrap;padding-top:9px;border-top:1px solid #e9eee7}
+.table-item-submit .btn{min-height:43px}
+.table-people{border:0;background:none;padding:0;gap:13px}
+.table-people-heading{align-items:start}
+.table-people-list,.table-manager-orders{max-height:none;overflow:visible}
+.table-person-card{gap:12px;padding:16px;border-color:#dfe7dd}
+.table-person-main{display:flex;justify-content:space-between;align-items:center;gap:15px}
+.table-person-main strong{font-size:15px}
+.table-person-main small{font-size:11px}
+.table-person-main b{font-size:15px;white-space:nowrap}
+.table-person-main b.settled{color:#5c956a}
+.table-person-actions{display:flex;flex-wrap:wrap;gap:7px}
+.table-person-actions .btn{min-height:36px;padding:8px 12px}
+.table-manager-history{display:grid;gap:14px}
+.table-manager-footer{position:sticky;bottom:0;z-index:3;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;background:#fff;border-top:1px solid #e1e7df;padding:15px 28px;box-shadow:0 -6px 18px #2030240a}
+.table-manager-footer .btn{min-height:42px}
+.table-manager-footer span{font-size:11px;color:#778478}
+@media(max-width:650px){
+  .admin-modal-backdrop.table-manager-open{padding:0}
+  .table-manager-open .admin-modal{width:100%;height:100dvh;max-height:100dvh}
+  .table-manager-title{padding:17px 18px 12px}
+  .table-manager-title h2{font-size:29px}
+  .table-manager-total{grid-template-columns:1fr 1fr 1.15fr;gap:5px;margin:0 18px 12px;font-size:12px}
+  .table-manager-total span,.table-manager-total strong{padding:9px 7px}
+  .table-manager-total strong{font-size:15px}
+  .table-manager-total small{font-size:8px;letter-spacing:0}
+  .table-manager-tabs{padding:0 12px}
+  .table-manager-tabs button{font-size:10px;padding:12px 4px}
+  .table-manager-content{padding:18px 18px 26px}
+  .table-person-main{align-items:start}
+  .table-person-main b{font-size:13px}
+  .table-person-actions .btn{flex:1 1 auto}
+  .table-item-basics{grid-template-columns:minmax(0,1fr) 86px}
+  .table-item-submit .btn{flex:1 1 100%}
+  .table-manager-footer{padding:11px 18px calc(11px + env(safe-area-inset-bottom));justify-content:stretch}
+  .table-manager-footer .btn{flex:1 1 auto}
+}
