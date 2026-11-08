@@ -95,7 +95,7 @@ export function buildReceipt(order, paperWidth = 80, copy = 'Primeira via') {
 
 export const receiptText = receipt => receipt.lines.map(line => line.text).join('\r\n') + '\r\n';
 
-export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da mesa') {
+export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da mesa', account = null) {
   const width = widths[Number(paperWidth)] ? Number(paperWidth) : 80;
   const columns = widths[width];
   const lines = [];
@@ -139,7 +139,13 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
     add();
   }
   rule();
-  amount('TOTAL A PAGAR', total, 'total');
+  const paid = table.status === 'paid' && account && !account.paid ? total : account?.paid || 0;
+  const due = table.status === 'paid' && account && !account.paid ? 0 : account?.due ?? (table.status === 'paid' ? 0 : total);
+  if (account && paid > 0) {
+    amount('TOTAL CONSUMIDO', total, 'body');
+    amount('JÁ RECEBIDO', paid, 'body');
+    amount('SALDO A PAGAR', due, 'total');
+  } else amount(table.status === 'paid' ? 'TOTAL PAGO' : 'TOTAL A PAGAR', total, 'total');
   if (table.status === 'paid') add(`PAGO · ${normalized(table.payment_method)}`, 'tag');
   else add('ACERTO NO CAIXA / COM A EQUIPE', 'tag');
   rule();
@@ -147,7 +153,12 @@ export function buildTableBill(table, orders, paperWidth = 80, copy = 'Conta da 
   add('DOCUMENTO NÃO FISCAL', 'footer');
   add('Obrigado pela visita · Yume', 'footer');
   add(); add();
-  return { width, columns, lines, total };
+  return { width, columns, lines, total, paid: paid || (table.status === 'paid' ? total : 0), due };
+}
+
+export function buildPersonBill(table, orders, paperWidth, customer, paidMethod = '') {
+  const personTable = { ...table, status: paidMethod ? 'paid' : 'billing', payment_method: paidMethod };
+  return buildTableBill(personTable, orders, paperWidth, `Conta individual · ${customer}`);
 }
 
 export function sampleOrder(createdAt = new Date().toISOString()) {

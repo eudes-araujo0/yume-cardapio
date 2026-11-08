@@ -5,11 +5,12 @@ import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
 import { orderWindowStart,splitOrdersByLocalDay } from '../order-history.js';
 import { revenueWindow,buildRevenueReport } from '../revenue.js';
-import { buildReceipt,buildTableBill,receiptText,sampleOrder } from '../receipt.js';
+import { buildReceipt,buildTableBill,buildPersonBill,receiptText,sampleOrder } from '../receipt.js';
 import { infinitePayReady,createInfinitePayLink,verifyInfinitePay,ONLINE_PAYMENT_EXPIRY_MS } from '../payments.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from '../product-images.js';
 import { comboItemsOf,comboDetails,validateComboInput } from '../combos.js';
 import { prepareTableItem,removeTableItem,tableRemovalHistory,tableProductPeriod } from '../table-operations.js';
+import { personKey,tableAccountSummary } from '../table-account.js';
 import { TABLE_COUNT } from '../table-config.js';
 import { validCategoryOrder } from '../menu-order.js';
 import { deliveryNeighborhood,deliveryNeighborhoods,deliveryNeighborhoodName } from '../delivery-zones.js';
@@ -81,18 +82,18 @@ async function sessionOrders(id){
   return (await query('SELECT * FROM orders WHERE table_session_id=$1 ORDER BY id',[id])).map(orderOutForTable);
 }
 const orderOutForTable=order=>orderOut(order,true);
-async function tableBill(session,width){return buildTableBill(session,await sessionOrders(session.id),width);}
+async function tableBill(session,width){const orders=await sessionOrders(session.id);return buildTableBill(session,orders,width,'Conta da mesa',tableAccountSummary(orders,session.status==='paid'&&!orders.some(order=>order.table_payment_id)));}
 async function tableDashboard(req){
   const [codes,sessions,orders]=await Promise.all([
     query('SELECT table_number,token FROM table_codes ORDER BY table_number'),
     query("SELECT * FROM table_sessions WHERE status IN ('open','billing') ORDER BY id"),
-    query("SELECT table_session_id,id,total,status,customer FROM orders WHERE table_session_id IN (SELECT id FROM table_sessions WHERE status IN ('open','billing')) ORDER BY id")
+    query("SELECT table_session_id,id,total,status,customer,table_payment_id FROM orders WHERE table_session_id IN (SELECT id FROM table_sessions WHERE status IN ('open','billing')) ORDER BY id")
   ]);
   const active=new Map(sessions.map(session=>[session.table_number,session]));
   return codes.map(code=>{
     const session=active.get(code.table_number)||null;
     const consumed=session?orders.filter(order=>order.table_session_id===session.id&&order.status!=='cancelled'):[];
-    return {number:code.table_number,url:tableLink(req,code.table_number,code.token),session,orderCount:consumed.length,total:consumed.reduce((sum,order)=>sum+Number(order.total),0)};
+    return {number:code.table_number,url:tableLink(req,code.table_number,code.token),session,orderCount:consumed.length,...tableAccountSummary(consumed)};
   });
 }
 async function tableHistory(){
@@ -366,7 +367,11 @@ async function adminRoutes(req,res,path,url){
       query(`SELECT s.id,s.responsible AS customer,s.table_number,s.payment_method AS method,s.paid_at AS occurred_at,'presencial' AS source,
         COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN o.total ELSE 0 END),0)::integer AS amount
         FROM table_sessions s LEFT JOIN orders o ON o.table_session_id=s.id
-        WHERE s.status='paid' AND s.paid_at>=$1 AND s.paid_at<$2 GROUP BY s.id`,[fromUtc,toUtc])
+        WHERE s.status='paid' AND s.paid_at>=$1 AND s.paid_at<$2
+        AND NOT EXISTS(SELECT 1 FROM table_person_payments p WHERE p.session_id=s.id) GROUP BY s.id
+        UNION ALL SELECT p.id,p.customer,s.table_number,p.method,p.paid_at,'presencial',p.amount
+        FROM table_person_payments p JOIN table_sessions s ON s.id=p.session_id
+        WHERE p.paid_at>=$1 AND p.paid_at<$2`,[fromUtc,toUtc])
     ]);
     return send(res,200,buildRevenueReport([...online,...cash,...tables.map(row=>({...row,code:`Mesa ${String(row.table_number).padStart(2,'0')}`}))],date));
   }
@@ -413,6 +418,24 @@ async function adminRoutes(req,res,path,url){
     if(!session)return fail(res,404,'Conta da mesa não encontrada.');
     return send(res,200,await tableBill(session,url.searchParams.get('width')||(await settings()).receiptWidth));
   }
+  const tablePeoplePath=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/people$/);
+  if(req.method==='GET'&&tablePeoplePath){
+    const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[Number(tablePeoplePath[1])]))[0];
+    if(!session)return fail(res,404,'Conta da mesa não encontrada.');
+    const orders=await sessionOrders(session.id);
+    return send(res,200,{session,...tableAccountSummary(orders,session.status==='paid'&&!orders.some(order=>order.table_payment_id))});
+  }
+  const personBill=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/people\/bill$/);
+  if(req.method==='GET'&&personBill){
+    const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[Number(personBill[1])]))[0];
+    if(!session)return fail(res,404,'Conta da mesa não encontrada.');
+    const orders=await sessionOrders(session.id),legacyPaid=session.status==='paid'&&!orders.some(order=>order.table_payment_id),person=tableAccountSummary(orders,legacyPaid).people.find(p=>p.key===personKey(url.searchParams.get('name')));
+    if(!person)return fail(res,404,'Cliente não encontrado nesta mesa.');
+    const paid=url.searchParams.get('paid')==='1',selected=orders.filter(order=>(paid?(legacyPaid||!!order.table_payment_id):(!legacyPaid&&!order.table_payment_id))&&personKey(order.customer)===person.key&&order.status!=='cancelled');
+    if(!selected.length)return fail(res,409,paid?'Nenhum item pago por este cliente.':'Este cliente não possui saldo pendente.');
+    const payment=paid&&!legacyPaid?(await query('SELECT method FROM table_person_payments WHERE id=$1',[selected[0].table_payment_id]))[0]:null;
+    return send(res,200,buildPersonBill(session,selected,url.searchParams.get('width')||(await settings()).receiptWidth,person.name,legacyPaid?session.payment_method:payment?.method||''));
+  }
   const tableDetail=path.match(/^\/api\/admin\/tables\/(\d+)\/detail$/);
   if(req.method==='GET'&&tableDetail){
     const number=Number(tableDetail[1]);
@@ -424,7 +447,7 @@ async function adminRoutes(req,res,path,url){
     ]):[[],[]];
     const removed=tableRemovalHistory(removalEvents);
     const orders=sessionItems.filter(order=>order.status!=='cancelled'||removed.has(Number(order.id))).map(order=>({...order,removedItems:removed.get(Number(order.id))||[]}));
-    return send(res,200,{number,session,orders,total:orders.filter(order=>order.status!=='cancelled').reduce((sum,order)=>sum+Number(order.total),0)});
+    return send(res,200,{number,session,orders,...tableAccountSummary(orders)});
   }
   const tableAdd=path.match(/^\/api\/admin\/tables\/(\d+)\/items$/);
   if(req.method==='POST'&&tableAdd){
@@ -438,7 +461,7 @@ async function adminRoutes(req,res,path,url){
     const lookup=new Map([product,...components].filter(Boolean).map(row=>[row.id,row]));
     const itemPeriod=tableProductPeriod(product,shift.period);
     let item;try{item=prepareTableItem(product,input,lookup,itemPeriod);}catch(error){return fail(res,409,error.message);}
-    const responsible=clean(input.responsible).slice(0,80),stamp=now();
+    const responsible=clean(input.responsible).slice(0,80),customer=clean(input.customer).slice(0,80)||'Administrador',stamp=now();
     const existing=(await query("SELECT * FROM table_sessions WHERE table_number=$1 AND status IN ('open','billing')",[number]))[0];
     if(!existing&&responsible.length<2)return fail(res,400,'Informe o nome do responsável pela mesa.');
     if(!existing)await query("INSERT INTO table_sessions(table_number,status,responsible,opened_at) VALUES($1,'open',$2,$3) ON CONFLICT(table_number) WHERE status IN ('open','billing') DO NOTHING",[number,responsible,stamp]);
@@ -454,13 +477,13 @@ async function adminRoutes(req,res,path,url){
     ), history AS (
       INSERT INTO events(order_id,event,detail,created_at)
       SELECT id,'created',$10,$6 FROM new_order RETURNING id
-    ) SELECT id FROM new_order`,[randomBytes(18).toString('hex'),session.responsible||responsible,itemPeriod,JSON.stringify([item]),item.lineTotal,stamp,number,session.id,input.print,`Lançamento pelo painel da mesa ${number}; impressão ${input.print?'solicitada':'dispensada'}.`]);
+    ) SELECT id FROM new_order`,[randomBytes(18).toString('hex'),customer,itemPeriod,JSON.stringify([item]),item.lineTotal,stamp,number,session.id,input.print,`Lançamento pelo painel da mesa ${number} para ${customer}; impressão ${input.print?'solicitada':'dispensada'}.`]);
     return rows.length?send(res,201,{id:rows[0].id,printed:input.print}):fail(res,409,'A conta desta mesa foi fechada.');
   }
   const tableRemove=path.match(/^\/api\/admin\/tables\/orders\/(\d+)\/items\/(\d+)$/);
   if(req.method==='DELETE'&&tableRemove){
     const input=await body(req),id=Number(tableRemove[1]),index=Number(tableRemove[2]),qty=Number(input.qty);
-    const order=(await query("SELECT o.* FROM orders o JOIN table_sessions s ON s.id=o.table_session_id WHERE o.id=$1 AND o.fulfillment='table' AND s.status='open'",[id]))[0];
+    const order=(await query("SELECT o.* FROM orders o JOIN table_sessions s ON s.id=o.table_session_id WHERE o.id=$1 AND o.fulfillment='table' AND s.status='open' AND o.table_payment_id IS NULL",[id]))[0];
     if(!order||order.status==='cancelled')return fail(res,409,'Pedido não encontrado ou mesa já fechada.');
     let change;try{change=removeTableItem(order,index,qty);}catch(error){return fail(res,400,error.message);}
     const stamp=now();
@@ -508,11 +531,64 @@ async function adminRoutes(req,res,path,url){
   if(req.method==='POST'&&tablePay){
     const input=await body(req),method=clean(input.method);
     if(!['Dinheiro','Pix','Cartão'].includes(method))return fail(res,400,'Escolha Dinheiro, Pix ou Cartão.');
-    const rows=await query("UPDATE table_sessions SET status='paid',paid_at=$1,payment_method=$2 WHERE id=$3 AND status='billing' RETURNING *",[now(),method,Number(tablePay[1])]);
+    const id=Number(tablePay[1]),stamp=now();
+    const rows=await query(`WITH target AS (
+      SELECT id,responsible FROM table_sessions WHERE id=$1 AND status='billing' FOR UPDATE
+    ), due AS (
+      SELECT o.id,o.total FROM orders o JOIN target t ON t.id=o.table_session_id
+      WHERE o.status<>'cancelled' AND o.table_payment_id IS NULL FOR UPDATE OF o
+    ), payment AS (
+      INSERT INTO table_person_payments(session_id,customer,amount,method,paid_at)
+      SELECT $1,COALESCE(MAX(t.responsible),'Mesa'),SUM(d.total)::integer,$2,$3 FROM due d CROSS JOIN target t HAVING COUNT(d.id)>0 RETURNING id
+    ), linked AS (
+      UPDATE orders SET table_payment_id=(SELECT id FROM payment) WHERE id IN (SELECT id FROM due) RETURNING id
+    ), finished AS (
+      UPDATE table_sessions SET status='paid',paid_at=$3,
+      payment_method=CASE WHEN EXISTS(SELECT 1 FROM table_person_payments WHERE session_id=$1) THEN 'Dividido' ELSE $2 END
+      WHERE id=$1 AND EXISTS(SELECT 1 FROM linked) RETURNING *
+    ) SELECT * FROM finished`,[id,method,stamp]);
     if(!rows.length)return fail(res,409,'Feche a conta antes de registrar o pagamento.');
     try{await queueTablePaymentEmail(rows[0],await sessionOrders(rows[0].id));await sendOwnerEmail(`table-paid-${rows[0].id}`);}
     catch(error){console.error('Yume table email:',error);}
     return send(res,200,{ok:true});
+  }
+  const personPay=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/people\/pay$/);
+  if(req.method==='POST'&&personPay){
+    const input=await body(req),method=clean(input.method),key=personKey(input.name),id=Number(personPay[1]),stamp=now();
+    if(!['Dinheiro','Pix','Cartão'].includes(method))return fail(res,400,'Escolha Dinheiro, Pix ou Cartão.');
+    const rows=await query(`WITH target AS (
+      SELECT id FROM table_sessions WHERE id=$1 AND status='billing' FOR UPDATE
+    ), due AS (
+      SELECT o.id,o.total,o.customer FROM orders o JOIN target t ON t.id=o.table_session_id
+      WHERE o.status<>'cancelled' AND o.table_payment_id IS NULL AND lower(btrim(o.customer))=$2 FOR UPDATE OF o
+    ), payment AS (
+      INSERT INTO table_person_payments(session_id,customer,amount,method,paid_at)
+      SELECT $1,MIN(customer),SUM(total)::integer,$3,$4 FROM due HAVING COUNT(*)>0 RETURNING id,amount
+    ), linked AS (
+      UPDATE orders SET table_payment_id=(SELECT id FROM payment) WHERE id IN (SELECT id FROM due) RETURNING id
+    ), finished AS (
+      UPDATE table_sessions SET status='paid',paid_at=$4,
+      payment_method=CASE WHEN EXISTS(SELECT 1 FROM table_person_payments WHERE session_id=$1) THEN 'Dividido' ELSE $3 END
+      WHERE id=$1 AND EXISTS(SELECT 1 FROM linked)
+      AND NOT EXISTS(SELECT 1 FROM orders WHERE table_session_id=$1 AND status<>'cancelled' AND table_payment_id IS NULL AND id NOT IN (SELECT id FROM linked)) RETURNING id
+    ) SELECT payment.id,payment.amount,(SELECT COUNT(*) FROM finished)::integer AS finished FROM payment`,[id,key,method,stamp]);
+    if(!rows.length)return fail(res,409,'Feche a conta antes de registrar este pagamento ou confira o saldo do cliente.');
+    if(rows[0].finished){const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[id]))[0];try{await queueTablePaymentEmail(session,await sessionOrders(id));await sendOwnerEmail(`table-paid-${id}`);}catch(error){console.error('Yume table email:',error);}}
+    return send(res,200,{ok:true,amount:rows[0].amount,tablePaid:!!rows[0].finished});
+  }
+  const personPrint=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/people\/print$/);
+  if(req.method==='POST'&&personPrint){
+    const input=await body(req),session=(await query('SELECT * FROM table_sessions WHERE id=$1',[Number(personPrint[1])]))[0];
+    if(!session)return fail(res,404,'Conta da mesa não encontrada.');
+    const orders=await sessionOrders(session.id),legacyPaid=session.status==='paid'&&!orders.some(order=>order.table_payment_id);
+    const person=tableAccountSummary(orders,legacyPaid).people.find(p=>p.key===personKey(input.name));
+    if(!person)return fail(res,404,'Cliente não encontrado nesta mesa.');
+    const paid=input.paid===true,orderIds=paid?person.orderIds.filter(id=>!person.dueOrderIds.includes(id)):person.dueOrderIds;
+    if(!orderIds.length)return fail(res,409,'Não há itens nesta conta individual para imprimir.');
+    const payment=paid&&!legacyPaid?(await query('SELECT method FROM table_person_payments WHERE id=(SELECT table_payment_id FROM orders WHERE id=$1)',[orderIds[0]]))[0]:null;
+    const snapshot=JSON.stringify({customer:person.name,orderIds,paidMethod:legacyPaid?session.payment_method:payment?.method||''});
+    const rows=await query("INSERT INTO print_jobs(order_id,table_session_id,kind,status,created_at,bill_snapshot) VALUES(NULL,$1,'conta_individual','awaiting_printer',$2,$3) RETURNING id",[session.id,now(),snapshot]);
+    return send(res,201,{jobId:rows[0].id});
   }
   const tableReprint=path.match(/^\/api\/admin\/tables\/sessions\/(\d+)\/reprint$/);
   if(req.method==='POST'&&tableReprint){
@@ -744,6 +820,13 @@ async function adminRoutes(req,res,path,url){
     WHERE id IN (SELECT id FROM candidate) RETURNING *`,[printerName,now()]);
     if(!jobs.length)return send(res,200,{job:null});
     const job=jobs[0],isTest=job.kind==='teste',isTableBill=['conta_mesa','reimpressao_conta'].includes(job.kind);
+    if(job.kind==='conta_individual'){
+      const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[job.table_session_id]))[0];
+      if(!session)return fail(res,404,'Conta da mesa não encontrada para impressão.');
+      const snapshot=JSON.parse(job.bill_snapshot||'{}');
+      const orders=(await sessionOrders(session.id)).filter(order=>snapshot.orderIds?.includes(Number(order.id)));
+      return send(res,200,{job,receipt:buildPersonBill(session,orders,width,snapshot.customer,snapshot.paidMethod)});
+    }
     if(isTableBill){
       const session=(await query('SELECT * FROM table_sessions WHERE id=$1',[job.table_session_id]))[0];
       if(!session)return fail(res,404,'Conta da mesa não encontrada para impressão.');
