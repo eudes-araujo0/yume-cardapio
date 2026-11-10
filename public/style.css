@@ -363,6 +363,10 @@
 .occupied-table-actions>button:first-child{grid-column:1/-1}
 .occupied-table-actions button[data-table-close]{border-color:#d7b9a8;background:#fbf5f1;color:#98533a}
 .occupied-table-actions button[data-table-pay]{grid-column:1/-1;background:#e8f0e7;color:#244a31;border-color:#c5d8c4}
+.occupied-table-actions button[data-table-pay].payment-due{background:#b85e41;border-color:#b85e41;color:#fff;font-size:11px;font-weight:800;min-height:46px;box-shadow:0 0 0 3px #b85e4129;animation:table-payment-attention 2.4s ease-in-out infinite}
+.occupied-table-actions button[data-table-pay].payment-due:hover,.occupied-table-actions button[data-table-pay].payment-due:focus-visible{background:#9d482e;border-color:#9d482e;animation-play-state:paused;outline:2px solid #244a31;outline-offset:2px}
+@keyframes table-payment-attention{50%{box-shadow:0 0 0 7px #b85e4112}}
+@media(prefers-reduced-motion:reduce){.occupied-table-actions button[data-table-pay].payment-due{animation:none}}
 .admin-modal-backdrop.table-manager-open{padding:18px}
 .table-manager-open .admin-modal{width:min(1080px,100%);max-height:min(90dvh,920px);padding:0;overscroll-behavior:contain}
 .table-manager{display:block}

@@ -152,7 +152,7 @@ function occupiedTableCard(table){
       <button class="table-action-primary" data-table-manage="${table.number}" data-table-tab="${billing?'people':'add'}">${billing?'Acertar por cliente':'＋ Lançar item'}</button>
       <button data-table-manage="${table.number}" data-table-tab="people">Dividir conta</button>
       <button data-table-bill="${session.id}">Conta geral</button>
-      ${billing?`<button data-table-pay="${session.id}">Receber saldo geral</button><button data-table-reopen="${session.id}" data-table-number="${table.number}">Reabrir atendimento</button><button data-table-reprint="${session.id}">Reimprimir conta</button>`:table.orderCount?`<button data-table-print-last="${session.id}">Imprimir último pedido</button><button data-table-close="${session.id}">Finalizar e imprimir conta</button>`:''}
+      ${billing?`<button class="${printJob?.status==='printed'?'payment-due':''}" data-table-pay="${session.id}">${printJob?.status==='printed'?'<span aria-hidden="true">●</span> ':''}Receber saldo geral</button><button data-table-reopen="${session.id}" data-table-number="${table.number}">Reabrir atendimento</button><button data-table-reprint="${session.id}">Reimprimir conta</button>`:table.orderCount?`<button data-table-print-last="${session.id}">Imprimir último pedido</button><button data-table-close="${session.id}">Finalizar e imprimir conta</button>`:''}
     </div>
   </article>`;
 }
