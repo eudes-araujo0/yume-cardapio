@@ -4,8 +4,33 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const date=s=>new Date(s).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const labels={overview:'Visão geral',orders_online:'Pedidos Online',orders_in_person:'Pedidos Presenciais',orders_archive:'Pedidos Antigos',tables:'Mesas presenciais',products:'Cardápio',combos:'Combos',schedule:'Horários',printing:'Impressão',revenue:'Faturamento',coupons:'Cupons',reports:'Relatórios',payments:'Pagamentos',fiscal:'Fiscal',monthly:'Mensalidades'};
 const statusText={awaiting_payment:'Aguardando pagamento',received:'Recebido',preparing:'Em preparo',ready:'Pronto',on_the_way:'A caminho',delivered:'Entregue',cancelled:'Cancelado'};
-const defaultWhatsAppPickup='Olá, {cliente}! Seu pedido {pedido} da Yume está pronto para retirada.\n\nItens: {itens}\nTotal: {total}\n\nAté já!';
-const defaultWhatsAppDelivery='Olá, {cliente}! Seu pedido {pedido} da Yume saiu para entrega.\n\nItens: {itens}\nTotal: {total}\n\nObrigado por escolher a Yume!';
+const defaultWhatsAppPickup=`Olá, {cliente}! Aqui é a equipe da *Yume*. 👋
+
+🥢 *Seu pedido {pedido} está pronto para retirada!*
+Pode passar para buscar. É só informar o número do pedido à nossa equipe. 😊
+
+*Itens do pedido*
+{itens}
+
+💳 *Pagamento:* {pagamento}
+📍 *Retirada:* Rodovia BR 101 Sul, Km 187, s/n, Santa Rosa, Palmares - PE.
+💰 *Total do pedido:* {total}
+
+Esperamos você! 🍣`;
+const defaultWhatsAppDelivery=`Olá, {cliente}! Aqui é a equipe da *Yume*. 👋
+
+🛵 *Seu pedido {pedido} saiu para entrega!*
+Ele já está a caminho do endereço cadastrado. 😊
+
+*Itens do pedido*
+{itens}
+
+💳 *Pagamento:* {pagamento}
+🏠 *Entregar em:* {endereco}
+{referencia}
+💰 *Total do pedido:* {total}
+
+Obrigado por escolher a Yume! 🍣`;
 const state={data:null,view:'overview',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,categoryOrderDraft:null,categoryOrderOpen:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableManagerTab:'people',tableSearch:'',tableResponsible:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:'',revenuePeriod:'day',revenueDate:'',revenueData:null,revenueLoadedAt:0,monthlyData:null};
 function toast(msg){const el=$('#admin-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
@@ -79,19 +104,26 @@ function whatsAppButton(order){
 function whatsAppMessage(order){
   const key=order.fulfillment==='pickup'?'whatsappPickupTemplate':'whatsappDeliveryTemplate';
   const fallback=order.fulfillment==='pickup'?defaultWhatsAppPickup:defaultWhatsAppDelivery;
-  const values={cliente:order.customer||'cliente',pedido:order.code||`#${order.id}`,itens:(order.items||[]).map(item=>`${item.qty}× ${item.name}`).join(', '),total:money(order.total),status:order.fulfillment==='pickup'?'pronto para retirada':'saiu para entrega'};
-  return String(state.data.settings?.[key]||fallback).replace(/\{(cliente|pedido|itens|total|status)\}/gi,(_,name)=>values[name.toLowerCase()]);
+  const address=String(order.address||'').trim(),neighborhood=String(order.neighborhood||'').trim();
+  const addressParts=[address];
+  if(neighborhood&&!address.toLocaleLowerCase('pt-BR').includes(neighborhood.toLocaleLowerCase('pt-BR')))addressParts.push(neighborhood);
+  if(!address.toLocaleLowerCase('pt-BR').includes('palmares'))addressParts.push('Palmares - PE');
+  const cash=Number(order.cash_change_for)||0;
+  const payment=order.payment_status==='paid'?'Pago pelo site (InfinitePay)':order.payment_status==='demo_paid'?'Pagamento de demonstração confirmado':order.payment==='Dinheiro na entrega'?`Dinheiro na ${order.fulfillment==='pickup'?'retirada':'entrega'}${cash>0?` · troco para ${money(cash)}`:''}`:order.payment||'A combinar';
+  const items=(order.items||[]).map(item=>`➡️ ${item.qty}x ${item.name}${item.extras?.length?`\n   + ${item.extras.map(extra=>extra.name).join(', ')}`:''}${item.note?`\n   Obs.: ${item.note}`:''}`).join('\n\n');
+  const values={cliente:order.customer||'cliente',pedido:order.code||`#${order.id}`,itens:items||'Itens disponíveis no painel do pedido',total:money(order.total),status:order.fulfillment==='pickup'?'pronto para retirada':'saiu para entrega',pagamento:payment,endereco:addressParts.filter(Boolean).join(', '),referencia:order.reference?`📌 *Referência:* ${order.reference}`:''};
+  return String(state.data.settings?.[key]||fallback).replace(/\{(cliente|pedido|itens|total|status|pagamento|endereco|referencia)\}/gi,(_,name)=>values[name.toLowerCase()]).replace(/\n[ \t]*\n[ \t]*\n/g,'\n\n').trim();
 }
 function whatsAppTemplatesModal(){
   const settings=state.data.settings||{};
-  modal(`<div class="modal-title"><h2>Mensagens do WhatsApp</h2><button class="icon-close" data-modal-close>×</button></div><p class="mini-chart">Defina a mensagem que a equipe poderá revisar antes de abrir a conversa com o cliente. O envio é feito manualmente no WhatsApp.</p><form id="whatsapp-template-form" class="admin-form"><label>Pedido pronto para retirada<textarea name="whatsappPickupTemplate" maxlength="800" required>${esc(settings.whatsappPickupTemplate||defaultWhatsAppPickup)}</textarea></label><label>Pedido saiu para entrega<textarea name="whatsappDeliveryTemplate" maxlength="800" required>${esc(settings.whatsappDeliveryTemplate||defaultWhatsAppDelivery)}</textarea></label><p class="mini-chart">Campos disponíveis: {cliente}, {pedido}, {itens}, {total} e {status}.</p><button class="btn btn-primary" type="submit">Salvar mensagens →</button></form>`);
+  modal(`<div class="modal-title"><h2>Mensagens do WhatsApp</h2><button class="icon-close" data-modal-close>×</button></div><p class="mini-chart">Defina a mensagem que a equipe poderá revisar antes de abrir a conversa com o cliente. O envio é feito manualmente no WhatsApp.</p><form id="whatsapp-template-form" class="admin-form"><label>Pedido pronto para retirada<textarea name="whatsappPickupTemplate" rows="12" maxlength="800" required>${esc(settings.whatsappPickupTemplate||defaultWhatsAppPickup)}</textarea></label><label>Pedido saiu para entrega<textarea name="whatsappDeliveryTemplate" rows="12" maxlength="800" required>${esc(settings.whatsappDeliveryTemplate||defaultWhatsAppDelivery)}</textarea></label><p class="mini-chart">Campos disponíveis: {cliente}, {pedido}, {itens}, {total}, {pagamento}, {endereco}, {referencia} e {status}. Endereço e referência são preenchidos nos pedidos para entrega.</p><button class="btn btn-primary" type="submit">Salvar mensagens →</button></form>`);
 }
 function whatsAppPreview(id){
   const order=(state.data.todayOrders||[]).find(item=>item.id===Number(id));
   if(!order||!canNotifyWhatsApp(order))return toast('Atualize o painel para conferir o status deste pedido.');
   const phone=whatsAppPhone(order.phone);
   if(!phone)return toast('Este pedido não tem um celular válido.');
-  modal(`<div class="modal-title"><h2>Avisar cliente pelo WhatsApp</h2><button class="icon-close" data-modal-close>×</button></div><p class="mini-chart">${esc(order.code)} · ${esc(order.customer)} · ${esc(order.phone)}. Revise a mensagem; o WhatsApp abrirá a conversa para você enviar.</p><label class="whatsapp-preview-label">Mensagem para o cliente<textarea id="whatsapp-preview-message" maxlength="1200">${esc(whatsAppMessage(order))}</textarea></label><div class="admin-heading-actions"><button class="btn btn-primary order-whatsapp-confirm" type="button" data-whatsapp-open="${order.id}">Abrir conversa no WhatsApp ↗</button><button class="btn btn-outline" type="button" data-modal-close>Cancelar</button></div>`);
+  modal(`<div class="modal-title"><h2>Avisar cliente pelo WhatsApp</h2><button class="icon-close" data-modal-close>×</button></div><p class="mini-chart">${esc(order.code)} · ${esc(order.customer)} · ${esc(order.phone)}. Revise a mensagem; o WhatsApp abrirá a conversa para você enviar.</p><label class="whatsapp-preview-label">Mensagem para o cliente<textarea id="whatsapp-preview-message" maxlength="3000">${esc(whatsAppMessage(order))}</textarea></label><div class="admin-heading-actions"><button class="btn btn-primary order-whatsapp-confirm" type="button" data-whatsapp-open="${order.id}">Abrir conversa no WhatsApp ↗</button><button class="btn btn-outline" type="button" data-modal-close>Cancelar</button></div>`);
 }
 document.addEventListener('click',event=>{
   if(event.target.closest('#whatsapp-settings'))return whatsAppTemplatesModal();
