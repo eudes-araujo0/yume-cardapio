@@ -69,7 +69,13 @@ const manageableTable=order=>order.fulfillment==='table'&&state.data.tables?.som
 const visibleOrders=()=>state.data.todayOrders.filter(order=>channelOf(order)===(state.view==='orders_in_person'?'in_person':'online'));
 function whatsAppPhone(value){const digits=String(value||'').replace(/\D/g,'');if(/^55\d{10,11}$/.test(digits))return digits;if(/^\d{10,11}$/.test(digits))return `55${digits}`;return '';}
 const canNotifyWhatsApp=order=>order.fulfillment==='pickup'&&order.status==='ready'||order.fulfillment==='delivery'&&order.status==='on_the_way';
-function whatsAppButton(order){if(!canNotifyWhatsApp(order))return '';return whatsAppPhone(order.phone)?`<button class="btn btn-small order-whatsapp-button" data-whatsapp-order="${order.id}" type="button">◉ Avisar no WhatsApp ↗</button>`:'<button class="btn btn-small order-whatsapp-button" type="button" disabled title="Este pedido não tem um celular válido">WhatsApp sem número</button>';}
+function whatsAppButton(order){
+  const awaitingDispatch=order.status==='preparing'&&['delivery','pickup'].includes(order.fulfillment);
+  if(!awaitingDispatch&&!canNotifyWhatsApp(order))return '';
+  if(!whatsAppPhone(order.phone))return '<button class="btn btn-small order-whatsapp-button" type="button" disabled title="Este pedido não tem um celular válido">WhatsApp sem número</button>';
+  if(awaitingDispatch)return `<button class="btn btn-small order-whatsapp-button" data-whatsapp-advance="${order.id}" data-status="${order.fulfillment==='delivery'?'on_the_way':'ready'}" type="button">◉ ${order.fulfillment==='delivery'?'Marcar saída e avisar no WhatsApp':'Marcar pronto e avisar no WhatsApp'} ↗</button>`;
+  return `<button class="btn btn-small order-whatsapp-button" data-whatsapp-order="${order.id}" type="button">◉ Avisar no WhatsApp ↗</button>`;
+}
 function whatsAppMessage(order){
   const key=order.fulfillment==='pickup'?'whatsappPickupTemplate':'whatsappDeliveryTemplate';
   const fallback=order.fulfillment==='pickup'?defaultWhatsAppPickup:defaultWhatsAppDelivery;
@@ -89,6 +95,8 @@ function whatsAppPreview(id){
 }
 document.addEventListener('click',event=>{
   if(event.target.closest('#whatsapp-settings'))return whatsAppTemplatesModal();
+  const dispatch=event.target.closest('[data-whatsapp-advance]');
+  if(dispatch)return advanceOrder(dispatch.dataset.whatsappAdvance,dispatch.dataset.status);
   const preview=event.target.closest('[data-whatsapp-order]');
   if(preview)return whatsAppPreview(preview.dataset.whatsappOrder);
   const open=event.target.closest('[data-whatsapp-open]');
@@ -324,7 +332,7 @@ function orderModal(id){
   const o=[...(state.data.todayOrders||[]),...(state.data.archiveOrders||[]),...state.data.orders].find(x=>x.id===Number(id));if(!o)return;
   const next=nextOrderStep(o);
   modal(`<div class="modal-title"><h2>Pedido ${o.code}</h2><button class="icon-close" data-modal-close>×</button></div><p class="mini-chart">${o.fulfillment==='table'?'Pedido presencial':'Pedido online'} · ${date(o.created_at)} · ${o.period==='breakfast'?'Café da manhã':'Sushi & jantar'}</p><div class="settings-grid" style="gap:8px"><div><strong style="font-size:11px">${esc(o.customer)}</strong><p class="mini-chart">${esc(o.phone)} · ${fulfillmentLabel(o)}<br>${o.fulfillment==='delivery'?[o.neighborhood,o.address].filter(Boolean).map(esc).join(' · '):''}<br>${esc(o.reference)}</p></div><div><strong style="font-size:11px">Pagamento</strong><p class="mini-chart">${esc(o.payment)} · ${esc(o.payment_status||'')}<br>Cupom: ${esc(o.coupon||'—')}</p></div></div><div class="panel"><div class="panel-head"><h2>Itens do pedido</h2></div><div class="panel-body">${orderItems(o)}<div class="summary-line total"><span>Total</span><strong>${money(o.total)}</strong></div></div></div><p class="mini-chart">Observação geral: ${esc(o.notes||'—')}</p><div class="notice-box green">Cozinha: <strong>${kitchenLabel(o.kitchen)}</strong>. A comanda entra na fila automaticamente quando o pedido é liberado.</div><div class="admin-form"><label>Andamento atual<strong>${statusPill(o.status,o.fulfillment)}</strong></label><div class="admin-heading-actions">${next?`<button class="btn btn-primary btn-small" data-advance="${o.id}" data-status="${next[0]}">${next[1]} →</button>`:''}${o.status!=='awaiting_payment'?`<button class="btn btn-outline btn-small" type="button" data-reprint="${o.id}">Reimprimir</button>`:''}<button class="btn btn-outline btn-small" type="button" data-receipt="${o.id}">Ver comanda</button>${!['delivered','cancelled'].includes(o.status)?`<button class="btn btn-outline btn-small" type="button" data-cancel-order="${o.id}">Cancelar pedido</button>`:''}</div></div>`);
-  if(canNotifyWhatsApp(o))$('#admin-modal .admin-heading-actions')?.insertAdjacentHTML('afterbegin',whatsAppButton(o));
+  if(whatsAppButton(o))$('#admin-modal .admin-heading-actions')?.insertAdjacentHTML('afterbegin',whatsAppButton(o));
 }
 async function prepareProductPhoto(file){
   if(!file.type.startsWith('image/'))throw new Error('Escolha uma foto do produto.');
@@ -480,7 +488,16 @@ async function testPrint(preview=null){
   }catch(error){toast(error.message);}
   finally{state.printTestBusy=false;}
 }
-async function advanceOrder(id,status){try{await api(`/api/admin/orders/${id}/status`,{method:'PATCH',body:JSON.stringify({status})});closeModal();await refresh();toast('Etapa atualizada. O cliente verá a mudança automaticamente.');}catch(e){toast(e.message);}}
+async function advanceOrder(id,status){
+  try{
+    await api(`/api/admin/orders/${id}/status`,{method:'PATCH',body:JSON.stringify({status})});
+    closeModal();
+    await refresh();
+    const updated=(state.data.todayOrders||[]).find(order=>order.id===Number(id));
+    if(updated&&canNotifyWhatsApp(updated)&&whatsAppPhone(updated.phone))whatsAppPreview(id);
+    else toast('Etapa atualizada. O cliente verá a mudança automaticamente.');
+  }catch(e){toast(e.message);}
+}
 async function reprint(id){try{await api(`/api/admin/orders/${id}/reprint`,{method:'POST',body:'{}'});await refresh();toast(`Nova via do pedido #${String(id).padStart(4,'0')} enviada para a fila.`);}catch(e){toast(e.message);}}
 async function deleteOrder(id){
   const order=(state.data.todayOrders||[]).find(item=>item.id===Number(id));

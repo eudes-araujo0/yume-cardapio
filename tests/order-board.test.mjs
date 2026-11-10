@@ -32,7 +32,8 @@ state.data = {
     makeOrder(2, 'pickup', 'preparing'),
     makeOrder(3, 'delivery', 'on_the_way'),
     makeOrder(4, 'pickup', 'delivered'),
-    makeOrder(5, 'table', 'preparing')
+    makeOrder(5, 'table', 'preparing'),
+    makeOrder(7, 'delivery', 'preparing')
   ],
   archiveOrders: [{...makeOrder(6, 'table', 'delivered'), created_at:'2026-10-29T12:00:00.000Z'}],
   tables: [
@@ -58,6 +59,9 @@ assert.doesNotMatch(online, /#0006/);
 assert.match(online, /data-delete-order="1"/);
 assert.match(online, /data-whatsapp-order="3"/);
 assert.doesNotMatch(online, /data-whatsapp-order="2"/);
+assert.match(online, /data-whatsapp-advance="7" data-status="on_the_way"/);
+assert.match(online, /Marcar saída e avisar no WhatsApp/);
+assert.match(online, /data-whatsapp-advance="2" data-status="ready"/);
 assert.equal((online.match(/class="order-board-column stage-/g) || []).length, 4);
 assert.equal(whatsAppPhone('(81) 9 9158-8035'),'5581991588035');
 assert.equal(whatsAppPhone('123'),'');
