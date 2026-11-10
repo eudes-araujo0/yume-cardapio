@@ -93,6 +93,7 @@ const channelOf=order=>order.fulfillment==='table'?'in_person':'online';
 const manageableTable=order=>order.fulfillment==='table'&&state.data.tables?.some(table=>table.number===order.table_number&&table.session?.id===order.table_session_id);
 const visibleOrders=()=>state.data.todayOrders.filter(order=>channelOf(order)===(state.view==='orders_in_person'?'in_person':'online'));
 function whatsAppPhone(value){const digits=String(value||'').replace(/\D/g,'');if(/^55\d{10,11}$/.test(digits))return digits;if(/^\d{10,11}$/.test(digits))return `55${digits}`;return '';}
+function whatsAppUrl(phone,message,desktop){const text=encodeURIComponent(message);return desktop?`https://web.whatsapp.com/send?phone=${phone}&text=${text}`:`https://wa.me/${phone}?text=${text}`;}
 const canNotifyWhatsApp=order=>order.fulfillment==='pickup'&&order.status==='ready'||order.fulfillment==='delivery'&&order.status==='on_the_way';
 function whatsAppButton(order){
   const awaitingDispatch=order.status==='preparing'&&['delivery','pickup'].includes(order.fulfillment);
@@ -104,6 +105,7 @@ function whatsAppButton(order){
 function whatsAppMessage(order){
   const key=order.fulfillment==='pickup'?'whatsappPickupTemplate':'whatsappDeliveryTemplate';
   const fallback=order.fulfillment==='pickup'?defaultWhatsAppPickup:defaultWhatsAppDelivery;
+  const savedTemplate=state.data.settings?.[key];
   const address=String(order.address||'').trim(),neighborhood=String(order.neighborhood||'').trim();
   const addressParts=[address];
   if(neighborhood&&!address.toLocaleLowerCase('pt-BR').includes(neighborhood.toLocaleLowerCase('pt-BR')))addressParts.push(neighborhood);
@@ -112,7 +114,7 @@ function whatsAppMessage(order){
   const payment=order.payment_status==='paid'?'Pago pelo site (InfinitePay)':order.payment_status==='demo_paid'?'Pagamento de demonstração confirmado':order.payment==='Dinheiro na entrega'?`Dinheiro na ${order.fulfillment==='pickup'?'retirada':'entrega'}${cash>0?` · troco para ${money(cash)}`:''}`:order.payment||'A combinar';
   const items=(order.items||[]).map(item=>`➡️ ${item.qty}x ${item.name}${item.extras?.length?`\n   + ${item.extras.map(extra=>extra.name).join(', ')}`:''}${item.note?`\n   Obs.: ${item.note}`:''}`).join('\n\n');
   const values={cliente:order.customer||'cliente',pedido:order.code||`#${order.id}`,itens:items||'Itens disponíveis no painel do pedido',total:money(order.total),status:order.fulfillment==='pickup'?'pronto para retirada':'saiu para entrega',pagamento:payment,endereco:addressParts.filter(Boolean).join(', '),referencia:order.reference?`📌 *Referência:* ${order.reference}`:''};
-  return String(state.data.settings?.[key]||fallback).replace(/\{(cliente|pedido|itens|total|status|pagamento|endereco|referencia)\}/gi,(_,name)=>values[name.toLowerCase()]).replace(/\n[ \t]*\n[ \t]*\n/g,'\n\n').trim();
+  return String(savedTemplate&&!savedTemplate.includes('\uFFFD')?savedTemplate:fallback).replace(/\{(cliente|pedido|itens|total|status|pagamento|endereco|referencia)\}/gi,(_,name)=>values[name.toLowerCase()]).replace(/\n[ \t]*\n[ \t]*\n/g,'\n\n').trim();
 }
 function whatsAppTemplatesModal(){
   const settings=state.data.settings||{};
@@ -136,7 +138,8 @@ document.addEventListener('click',event=>{
   const order=(state.data.todayOrders||[]).find(item=>item.id===Number(open.dataset.whatsappOpen));
   const phone=whatsAppPhone(order?.phone),message=$('#whatsapp-preview-message')?.value.trim();
   if(!phone||!message)return toast('Confira o celular e a mensagem antes de abrir o WhatsApp.');
-  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`,'_blank','noopener,noreferrer');
+  const desktop=!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'');
+  window.open(whatsAppUrl(phone,message,desktop),'_blank','noopener,noreferrer');
   closeModal();
 });
 document.addEventListener('submit',async event=>{
