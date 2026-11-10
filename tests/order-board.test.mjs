@@ -7,7 +7,7 @@ const elements = Object.fromEntries(['#online-badge','#tables-badge','#archive-b
   textContent: '', title: '', classList: { classes: new Set(), toggle(name,force){ if(force)this.classes.add(name);else this.classes.delete(name); }, contains(name){ return this.classes.has(name); } }
 }]));
 const context = { document: { querySelector: selector => elements[selector]||null, addEventListener: () => {} } };
-vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage };`, context);
+vm.runInNewContext(`${source}\nglobalThis.board = { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage, whatsAppUrl };`, context);
 
 const makeOrder = (id, fulfillment, status) => ({
   id,
@@ -25,7 +25,7 @@ const makeOrder = (id, fulfillment, status) => ({
   kitchen: { status: 'pending' }
 });
 
-const { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage } = context.board;
+const { state, renderOrders, renderArchive, renderTables, updateDashboardUi, whatsAppPhone, whatsAppMessage, whatsAppUrl } = context.board;
 state.data = {
   todayOrders: [
     makeOrder(1, 'delivery', 'received'),
@@ -72,6 +72,12 @@ assert.match(deliveryMessage, /➡️ 2x Café coado/);
 assert.match(deliveryMessage, /Pago pelo site \(InfinitePay\)/);
 assert.match(deliveryMessage, /Rua José Ferreira Gomes, 354, Cohab 1, Palmares - PE/);
 assert.match(deliveryMessage, /Referência:\* Portão azul/);
+assert.equal(new URL(whatsAppUrl('5581991588035',deliveryMessage,true)).host,'web.whatsapp.com');
+assert.equal(new URL(whatsAppUrl('5581991588035',deliveryMessage,true)).searchParams.get('text'),deliveryMessage);
+assert.equal(new URL(whatsAppUrl('5581991588035',deliveryMessage,false)).host,'wa.me');
+state.data.settings.whatsappDeliveryTemplate='Olá, {cliente}! � *Entregar em:* {endereco}';
+assert.doesNotMatch(whatsAppMessage(state.data.todayOrders[2]),/�/);
+delete state.data.settings.whatsappDeliveryTemplate;
 const pickupMessage=whatsAppMessage({...state.data.todayOrders[1],status:'ready',payment:'Dinheiro na entrega',cash_change_for:5000});
 assert.match(pickupMessage, /pedido #0002 está pronto para retirada/);
 assert.match(pickupMessage, /Dinheiro na retirada · troco para R\$\s+50,00/);
