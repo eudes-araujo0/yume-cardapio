@@ -672,7 +672,7 @@ async function listPrinters(showToast=true,render=true){
   }catch(e){if(showToast)toast(e.message);}
 }
 $('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('#login-password').value})});$('#login-error').textContent='';$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();await handleMonthlyReturn();startPolling();}catch(err){$('#login-error').textContent=err.message;}};
-$('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearTimeout(state.timer);state.timer=null;$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
+$('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearTimeout(state.timer);clearTimeout(state.shiftTimer);state.timer=null;state.shiftTimer=null;state.data=null;$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
 $('#sidebar-toggle').onclick=()=>$('.admin-sidebar').classList.toggle('open');
 $('#admin-modal-backdrop').onclick=e=>{if(e.target===$('#admin-modal-backdrop'))closeModal()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
