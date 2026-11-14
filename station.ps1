@@ -22,6 +22,10 @@ $script:printerReady = $false
 $script:autoMinimized = $false
 $script:orders = @()
 $script:lastOrders = ''
+$script:servicePeriod = 'unknown'
+$script:serviceOverride = $false
+$script:nextServiceCheck = [datetime]::MinValue
+$script:nextOpeningAt = [datetime]::MinValue
 $settingsRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'YumeEstacao'
 if (-not (Test-Path -LiteralPath $settingsRoot)) { New-Item -ItemType Directory -Path $settingsRoot -Force | Out-Null }
 $script:credentialPath = Join-Path $settingsRoot 'acesso-protegido.dat'
@@ -169,6 +173,10 @@ function Get-Orders {
   $script:lastOrdersCheck = [datetime]::UtcNow
   try {
     $data = Invoke-RestMethod -Uri "$script:base/api/admin/dashboard" -WebSession $script:session -TimeoutSec $script:requestTimeout
+    $script:servicePeriod = [string]$data.period
+    $script:serviceOverride = [string]$data.settings.periodOverride -ne 'auto'
+    $script:nextOpeningAt = [datetime]::UtcNow.AddMilliseconds([math]::Max(1000, [double]$data.nextOpeningMs))
+    $script:nextServiceCheck = [datetime]::UtcNow.AddMilliseconds([math]::Max(1000, [double]$data.nextTransitionMs))
     $jobs = @($data.jobs)
     $waiting = @($jobs | Where-Object { $_.status -in @('pending','awaiting_printer') }).Count
     $paymentPending = @($data.orders | Where-Object { $_.payment_status -in @('pending','demo_pending') }).Count
@@ -424,8 +432,20 @@ $script:lastPrinterSync = [datetime]::MinValue
 $script:lastOrdersCheck = [datetime]::MinValue
 $script:lastPrintCheck = [datetime]::MinValue
 $timer.Add_Tick({
-  Try-AutoLogin
   $stamp = [datetime]::UtcNow
+  if ($script:servicePeriod -eq 'closed') {
+    if ($stamp -lt $script:nextServiceCheck) { return }
+    $script:servicePeriod = 'opening'
+    Get-Orders
+    if ($script:servicePeriod -eq 'closed') { return }
+  } elseif ($script:servicePeriod -notin @('unknown','opening') -and -not $script:serviceOverride -and $stamp -ge $script:nextServiceCheck) {
+    $script:servicePeriod = 'closed'
+    $script:nextServiceCheck = $script:nextOpeningAt
+    $tray.Text = 'Yume Estação - fora do expediente'
+    return
+  }
+  Try-AutoLogin
+  if ($script:servicePeriod -eq 'closed') { return }
   if (($stamp - $script:lastPrinterSync).TotalSeconds -ge 30) { Sync-PrinterAgent }
   if (($stamp - $script:lastOrdersCheck).TotalSeconds -ge 60) { Get-Orders }
   if (($stamp - $script:lastPrintCheck).TotalSeconds -ge 15) { Process-CloudPrint }

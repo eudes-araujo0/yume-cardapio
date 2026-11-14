@@ -31,7 +31,7 @@ Ele já está a caminho do endereço cadastrado. 😊
 💰 *Total do pedido:* {total}
 
 Obrigado por escolher a Yume! 🍣`;
-const state={data:null,view:'overview',timer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,categoryOrderDraft:null,categoryOrderOpen:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableManagerTab:'people',tableSearch:'',tableResponsible:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:'',revenuePeriod:'day',revenueDate:'',revenueData:null,revenueLoadedAt:0,monthlyData:null};
+const state={data:null,view:'overview',timer:null,shiftTimer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,categoryOrderDraft:null,categoryOrderOpen:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableManagerTab:'people',tableSearch:'',tableResponsible:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:'',revenuePeriod:'day',revenueDate:'',revenueData:null,revenueLoadedAt:0,monthlyData:null};
 function toast(msg){const el=$('#admin-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
 async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
 function playOrderSound(){
@@ -54,6 +54,7 @@ async function refresh(render=true,animate=true){
   const next=await api('/api/admin/dashboard');rememberKitchenOrders(next);state.data=next;
   if(!state.calendarMonth||state.calendarMonth===previousMonth||state.calendarMonth===state.data.localDate.slice(0,7)){state.calendarMonth=state.data.localDate.slice(0,7);state.calendarDays=state.data.calendar;}
   updateDashboardUi(render,animate);
+  scheduleShiftCheck();startPolling();
 }
 async function refreshLive(render=true){
   if(!state.data)return refresh(render,false);
@@ -64,6 +65,7 @@ async function refreshLive(render=true){
   rememberKitchenOrders(next);
   state.data={...state.data,...next,metrics:{...state.data.metrics,...next.metrics},payment:next.payment?{...state.data.payment,...next.payment}:state.data.payment};
   updateDashboardUi(render,false);
+  scheduleShiftCheck();startPolling();
 }
 function updateDashboardUi(render,animate){
   const active=(state.data.todayOrders||[]).filter(order=>!['delivered','cancelled'].includes(order.status));
@@ -360,7 +362,7 @@ async function loadRevenue(showToast=true){
 }
 async function loadMonthly(showToast=true){try{state.monthlyData=await api('/api/admin/monthly');if(state.view==='monthly')renderView(false);}catch(error){if(showToast)toast(error.message);}}
 async function handleMonthlyReturn(){const url=new URL(location.href),month=url.searchParams.get('mensalidade');if(!/^\d{4}-\d{2}$/.test(month||''))return;state.view='monthly';await loadMonthly(false);const transaction=url.searchParams.get('transaction_nsu'),slug=url.searchParams.get('slug');if(transaction&&slug){try{const result=await api(`/api/admin/monthly/${month}/verify`,{method:'POST',body:JSON.stringify({transaction_nsu:transaction,slug})});await loadMonthly(false);toast(result.paid?'Mensalidade confirmada pela InfinitePay.':'A mensalidade ainda não foi confirmada pela operadora.');}catch(error){toast(error.message);}}else toast('Confira a situação da mensalidade; a confirmação pode levar alguns instantes.');url.searchParams.delete('mensalidade');url.searchParams.delete('transaction_nsu');url.searchParams.delete('slug');history.replaceState({},'',url.pathname+url.search+url.hash);}
-function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();if(v==='monthly')loadMonthly();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});if(state.timer)startPolling();const staticViews=['products','combos','schedule','coupons','fiscal','monthly'];(staticViews.includes(v)?refresh(true,false):refreshLive(true)).catch(error=>toast(error.message));}
+function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();if(v==='monthly')loadMonthly();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});if(state.data)startPolling();const staticViews=['products','combos','schedule','coupons','fiscal','monthly'];(staticViews.includes(v)?refresh(true,false):refreshLive(true)).catch(error=>toast(error.message));}
 function modal(html){$('#admin-modal').innerHTML=html;$('#admin-modal-backdrop').classList.toggle('table-manager-open',html.includes('class="table-manager"'));$('#admin-modal-backdrop').classList.remove('hidden');if(window.gsap)gsap.fromTo('#admin-modal',{opacity:0,y:18},{opacity:1,y:0,duration:.25});}
 function closeModal(){$('#admin-modal-backdrop').classList.add('hidden')}
 function orderModal(id){
@@ -811,8 +813,16 @@ document.addEventListener('click',async e=>{
   }catch(error){save.disabled=false;toast(error.message);} }
 });
 function shouldRefreshView(){return ['overview','orders_online','orders_in_person','orders_archive','tables','printing','reports'].includes(state.view)&&$('#admin-modal-backdrop').classList.contains('hidden')&&document.activeElement?.id!=='archive-search'&&!document.activeElement?.closest('#printer-form');}
-async function pollDashboard(){if(state.polling||document.hidden)return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refreshLive(shouldRefreshView());if(state.view==='revenue'&&Date.now()-state.revenueLoadedAt>60000)await loadRevenue(false);}catch{}finally{state.polling=false;}}
-function startPolling(){clearTimeout(state.timer);const interval=['orders_online','orders_in_person','tables','printing'].includes(state.view)?30000:60000;state.timer=setTimeout(async()=>{state.timer=null;await pollDashboard();if(!$('#admin-app').classList.contains('hidden'))startPolling();},interval);}
+async function pollDashboard(){if(state.polling||document.hidden||state.data?.period==='closed')return;state.polling=true;try{if(state.view==='printing')await listPrinters(false,false);await refreshLive(shouldRefreshView());if(state.view==='revenue'&&Date.now()-state.revenueLoadedAt>60000)await loadRevenue(false);}catch{}finally{state.polling=false;}}
+function startPolling(){clearTimeout(state.timer);state.timer=null;if(!state.data||state.data.period==='closed'||$('#admin-app').classList.contains('hidden'))return;const interval=['orders_online','orders_in_person','tables','printing'].includes(state.view)?30000:60000;state.timer=setTimeout(async()=>{state.timer=null;await pollDashboard();if(!$('#admin-app').classList.contains('hidden'))startPolling();},interval);}
+function scheduleShiftCheck(){clearTimeout(state.shiftTimer);state.shiftTimer=null;const delay=Number(state.data?.nextTransitionMs);if(!Number.isFinite(delay)||delay<=0)return;state.shiftTimer=setTimeout(async()=>{state.shiftTimer=null;const wasOpen=state.data?.period!=='closed';if(wasOpen&&state.data?.settings?.periodOverride==='auto'){
+    const untilOpen=Number(state.data.nextOpeningMs)-delay;
+    state.data.period='closed';startPolling();
+    if(Number.isFinite(untilOpen)&&untilOpen>0)state.shiftTimer=setTimeout(()=>refresh(true,false).catch(()=>{}),untilOpen);
+    return;
+  }
+  try{await refreshLive(shouldRefreshView());}catch{if(!wasOpen)state.shiftTimer=setTimeout(()=>refresh(true,false).catch(()=>{}),60000);}
+},delay);}
 document.addEventListener('click',async event=>{
   const monthlyPay=event.target.closest('[data-monthly-pay]');
   if(monthlyPay){monthlyPay.disabled=true;try{const result=await api(`/api/admin/monthly/${monthlyPay.dataset.monthlyPay}/checkout`,{method:'POST',body:'{}'});location.href=result.url;}catch(error){monthlyPay.disabled=false;toast(error.message);}return;}

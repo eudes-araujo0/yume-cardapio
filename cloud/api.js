@@ -693,7 +693,7 @@ async function adminRoutes(req,res,path,url){
       live.metrics.printErrors=errors.filter(job=>job.status==='error').length;
     }
     const shift=serviceAt(new Date(),current,specialDates);
-    live.period=shift.period;live.localTime=shift.localTime;
+    live.period=shift.period;live.localTime=shift.localTime;live.nextTransitionMs=shift.nextTransitionMs;live.nextOpeningMs=shift.nextOpeningMs;
     return send(res,200,live);
   }
   if(req.method==='GET'&&path==='/api/admin/dashboard'){
@@ -713,7 +713,7 @@ async function adminRoutes(req,res,path,url){
       calendar:calendarDays(Number(today.slice(0,4)),Number(today.slice(5,7)),current,specialDates),
       payment:{infinitePayConfigured:infinitePayReady(current.infinitePayHandle),lastCheckoutError:checkoutErrors[0]||null,ownerEmailConfigured:!!process.env.RESEND_API_KEY,ownerEmailRecipient:process.env.YUME_OWNER_EMAIL||'controledevendasyume@gmail.com',ownerEmailSummary:Object.fromEntries(emailSummary.map(row=>[row.status,row.count]))},appDownloadAvailable:true,cloudMode:true,coupons,jobs,tables,tableHistory:tableHistoryRows,
       metrics:{todayOrders:accepted.length,revenue,average:accepted.length?Math.round(revenue/accepted.length):0,active:todayOrders.filter(order=>!['delivered','cancelled'].includes(order.status)).length,printErrors:jobs.filter(job=>job.status==='error').length},
-      period:shift.period,localTime:shift.localTime,localDate:shift.localDate});
+      period:shift.period,localTime:shift.localTime,localDate:shift.localDate,nextTransitionMs:shift.nextTransitionMs,nextOpeningMs:shift.nextOpeningMs});
   }
   if(req.method==='GET'&&path==='/api/admin/calendar'){
     const month=url.searchParams.get('month')||localStamp().date.slice(0,7);

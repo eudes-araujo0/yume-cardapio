@@ -77,8 +77,12 @@ export function serviceAt(date,settings,specialDates=[]) {
   };
   const nowSeconds=Number(t.slice(0,2))*3600+Number(t.slice(3))*60+local.second;
   const boundaries=(plan.closed?[]:[plan.breakfastStart,plan.breakfastEnd,plan.dinnerStart,plan.dinnerEnd]).map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
-  const nextTransitionMs=(Math.min(...boundaries,86400)-nowSeconds)*1000+150;
-  return {period,browsePeriod,plan,localTime:t,localDate:local.date,nextOpening,nextOpeningByPeriod,nextTransitionMs,acceptingOrders:period!=='closed'&&settings.openOrders==='true'};
+  const nextBoundary=boundaries.length?Math.min(...boundaries):next.offset*86400+Number(next.plan.breakfastStart.slice(0,2))*3600+Number(next.plan.breakfastStart.slice(3))*60;
+  const nextTransitionMs=(nextBoundary-nowSeconds)*1000+150;
+  const openings=(plan.closed?[]:[plan.breakfastStart,plan.dinnerStart]).map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
+  const nextOpenBoundary=openings.length?Math.min(...openings):next.offset*86400+Number(next.plan.breakfastStart.slice(0,2))*3600+Number(next.plan.breakfastStart.slice(3))*60;
+  const nextOpeningMs=(nextOpenBoundary-nowSeconds)*1000+150;
+  return {period,browsePeriod,plan,localTime:t,localDate:local.date,nextOpening,nextOpeningByPeriod,nextTransitionMs,nextOpeningMs,acceptingOrders:period!=='closed'&&settings.openOrders==='true'};
 }
 
 export function calendarDays(year,month,settings,specialDates=[]) {

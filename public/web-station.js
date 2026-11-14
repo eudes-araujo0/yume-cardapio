@@ -2,7 +2,7 @@ import { rasterStrips, receiptCanvas } from './usb-receipt.js';
 
 const el = id => document.getElementById(id);
 const savedKey = 'yume-web-station-current';
-const state = { cloud: false, connected: false, busy: false, current: null, recovered: false, toastTimer: null, usbDevice: null, usbEndpoint: null };
+const state = { cloud: false, connected: false, busy: false, current: null, recovered: false, toastTimer: null, usbDevice: null, usbEndpoint: null, period: 'closed', override: false, shiftTimer: null };
 
 async function api(path, options = {}) {
   const response = await fetch(path, { headers: { 'Content-Type': 'application/json' }, cache: 'no-store', ...options });
@@ -66,6 +66,27 @@ function showApp() { el('station-login').classList.add('hidden'); el('station-ap
 function showLogin() { state.connected = false; renderConnection(); el('station-app').classList.add('hidden'); el('station-login').classList.remove('hidden'); }
 async function refresh() {
   const data = await api('/api/admin/dashboard'); state.cloud = !!data.cloudMode;
+  state.period = data.period;
+  state.override = data.settings?.periodOverride !== 'auto';
+  clearTimeout(state.shiftTimer);
+  const shiftDelay = Number(data.nextTransitionMs);
+  if (Number.isFinite(shiftDelay) && shiftDelay > 0) state.shiftTimer = setTimeout(async () => {
+    state.shiftTimer = null;
+    const wasClosed = state.period === 'closed';
+    if (!wasClosed && !state.override) {
+      state.period = 'closed';
+      el('station-queue-message').textContent = 'Fora do expediente. A estação retoma a verificação da fila na próxima abertura.';
+      const untilOpen = Number(data.nextOpeningMs) - shiftDelay;
+      if (Number.isFinite(untilOpen) && untilOpen > 0) state.shiftTimer = setTimeout(async () => {
+        state.period = 'opening';
+        try { await refresh(); if (state.connected && state.period !== 'closed') await claimNext(); } catch { /* O intervalo ativo tenta novamente. */ }
+      }, untilOpen);
+      return;
+    }
+    state.period = wasClosed ? 'opening' : 'closed';
+    try { await refresh(); if (state.connected && state.period !== 'closed') await claimNext(); }
+    catch { if (wasClosed) state.shiftTimer = setTimeout(() => refresh().catch(() => {}), 60000); }
+  }, shiftDelay);
   el('station-local-note').classList.toggle('hidden', state.cloud);
   const jobs = data.jobs || [];
   el('station-waiting').textContent = jobs.filter(job => ['pending', 'awaiting_printer'].includes(job.status)).length;
@@ -78,7 +99,7 @@ async function refresh() {
       notify('A comanda mudou de estado. Revise a fila antes de continuar.');
     }
   }
-  el('station-queue-message').textContent = state.current ? 'Uma comanda aguarda o término da impressão.' : state.connected ? `${el('station-waiting').textContent} comanda(s) aguardando. A estação verifica a fila automaticamente.` : 'Conecte esta estação para receber a próxima comanda.';
+  el('station-queue-message').textContent = state.current ? 'Uma comanda aguarda o término da impressão.' : state.period === 'closed' ? 'Fora do expediente. A estação retoma a verificação da fila na próxima abertura.' : state.connected ? `${el('station-waiting').textContent} comanda(s) aguardando. A estação verifica a fila automaticamente.` : 'Conecte esta estação para receber a próxima comanda.';
 }
 async function preparePrint() {
   const receipt = el('station-receipt'); await document.fonts.ready;
@@ -170,7 +191,7 @@ async function claimNext() {
       }
       await finishCurrent(true);
       notify(`${jobTitle(result.job, result.receipt)} enviada à impressora USB.`);
-      if (state.connected) setTimeout(claimNext, 200);
+      if (state.connected && state.period !== 'closed') setTimeout(claimNext, 200);
     } else { renderConnection(); await preparePrint(); }
   } catch (error) {
     state.connected = false; state.recovered = !!state.current; renderConnection(); renderCurrent(); notify(error.message);
@@ -243,9 +264,9 @@ if (navigator.usb) navigator.usb.addEventListener('disconnect', event => {
   } catch { showLogin(); }
 })();
 setInterval(() => {
-  if (!el('station-app').classList.contains('hidden') && state.connected) claimNext();
+  if (!el('station-app').classList.contains('hidden') && state.connected && state.period !== 'closed') claimNext();
 }, 15000);
 setInterval(() => {
-  if (el('station-app').classList.contains('hidden')) return;
+  if (el('station-app').classList.contains('hidden') || state.period === 'closed') return;
   refresh().catch(error => { if (error.message.includes('administrativo')) showLogin(); });
 }, 60000);
