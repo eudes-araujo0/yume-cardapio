@@ -178,6 +178,7 @@ async function publicRoutes(req,res,path,url){
     if(!image)return fail(res,404,'Imagem não encontrada.');
     res.setHeader('Content-Type',image.mime);
     res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+    res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=31536000, immutable');
     return res.status(200).send(Buffer.from(image.data,'base64'));
   }
   const tablePath=path.match(/^\/api\/tables\/(\d+)$/);

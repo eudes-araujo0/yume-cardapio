@@ -102,6 +102,7 @@ response=await request('GET',uploadedImage);
 assert.equal(response.status,200);
 assert.ok(Buffer.isBuffer(response.result));
 assert.equal(response.head['content-type'],'image/png');
+assert.equal(response.head['vercel-cdn-cache-control'],'public, s-maxage=31536000, immutable');
 response=await request('PUT','/api/admin/products',{name:'Produto com foto',description:'Foto enviada pelo painel',price:1200,category:'Teste',period:'breakfast',image:uploadedImage,images:[uploadedImage],active:true,extras:[]},cookie);
 assert.equal(response.status,201,JSON.stringify(response.result));
 const photoProductId=response.result.id;
