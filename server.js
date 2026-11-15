@@ -478,7 +478,7 @@ async function handle(req,res){
     }
     if(req.method==='PUT'&&p==='/api/admin/calendar'){
       const b=await body(req),date=clean(b.date),name=clean(b.name),kind=clean(b.kind);
-      if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular','open','breakfast','dinner','closed'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
       db.prepare('INSERT INTO special_dates(date,name,kind) VALUES(?,?,?) ON CONFLICT(date) DO UPDATE SET name=excluded.name,kind=excluded.kind').run(date,name.slice(0,90),kind);
       return json(res,200,{ok:true});
     }
@@ -590,3 +590,4 @@ async function handle(req,res){
 }
 const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});
 server.listen(port,'127.0.0.1',()=>console.log(`Yume demo: http://localhost:${port}`));
+
