@@ -32,6 +32,8 @@ async function request(method,path,payload,cookie=''){
 
 let response=await request('GET','/api/bootstrap');
 assert.equal(response.status,200,JSON.stringify(response.result));
+assert.equal(response.head['cache-control'],'public, max-age=0, must-revalidate');
+assert.equal(response.head['vercel-cdn-cache-control'],'public, s-maxage=30');
 assert.ok(response.result.products.length>0);
 assert.equal(response.result.deliveryNeighborhoods.length,13);
 assert.equal(response.result.deliveryNeighborhoods.find(zone=>zone.id==='centro').fee,700);

@@ -195,6 +195,8 @@ async function publicRoutes(req,res,path,url){
     const products=shift.period==='closed'?
       await query("SELECT * FROM products WHERE active=1 ORDER BY CASE period WHEN 'breakfast' THEN 0 WHEN 'both' THEN 1 ELSE 2 END,popular DESC,id"):
       await query("SELECT * FROM products WHERE active=1 AND period IN ($1,'both') ORDER BY popular DESC,id",[shift.period]);
+    res.setHeader('Cache-Control','public, max-age=0, must-revalidate');
+    res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=30');
     return send(res,200,{period:shift.period,browsePeriod:shift.browsePeriod,localTime:shift.localTime,localDate:shift.localDate,plan:shift.plan,nextOpening:shift.nextOpening,nextOpeningByPeriod:shift.nextOpeningByPeriod,nextTransitionMs:shift.nextTransitionMs,acceptingOrders:shift.acceptingOrders,infinitePayConfigured:infinitePayReady(current.infinitePayHandle),
       settings:{breakfastStart:current.breakfastStart,breakfastEnd:current.breakfastEnd,holidayBreakfastStart:current.holidayBreakfastStart,holidayBreakfastEnd:current.holidayBreakfastEnd,dinnerStart:current.dinnerStart,dinnerEnd:current.dinnerEnd,estimatedMinutes:Number(current.estimatedMinutes),openOrders:current.openOrders==='true',banner:current.banner,demoOverride:current.periodOverride!=='auto',menuCategoryOrder:current.menuCategoryOrder},deliveryNeighborhoods:deliveryNeighborhoods(current),products:catalogOut(products,shift.period==='closed'?'browse':shift.period)});
   }
