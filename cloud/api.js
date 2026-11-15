@@ -726,7 +726,7 @@ async function adminRoutes(req,res,path,url){
   }
   if(req.method==='PUT'&&path==='/api/admin/calendar'){
     const input=await body(req),date=clean(input.date),name=clean(input.name),kind=clean(input.kind);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['holiday','regular','open','breakfast','dinner','closed'].includes(kind)||name.length<2)return fail(res,400,'Data, nome ou tipo inválido.');
     await query('INSERT INTO special_dates(date,name,kind) VALUES($1,$2,$3) ON CONFLICT(date) DO UPDATE SET name=excluded.name,kind=excluded.kind',[date,name.slice(0,90),kind]);
     return send(res,200,{ok:true});
   }
@@ -950,3 +950,4 @@ export default async function handleCloudApi(req,res){
     return fail(res,error instanceof SyntaxError?400:500,error instanceof SyntaxError?'JSON inválido.':'Erro interno.');
   }
 }
+
