@@ -10,6 +10,7 @@ import { infinitePayReady, createInfinitePayLink, verifyInfinitePay, ONLINE_PAYM
 import { buildReceipt, buildTableBill, buildPersonBill, receiptText, sampleOrder } from './receipt.js';
 import { catalog } from './catalog.js';
 import { serviceAt, calendarDays, localStamp } from './schedule.js';
+import { addTimeBlock, removeTimeBlock } from './time-blocks.js';
 import { orderWindowStart, splitOrdersByLocalDay } from './order-history.js';
 import { revenueWindow, buildRevenueReport } from './revenue.js';
 import { parseProductImage,productImagePath,validateProductPhotos } from './product-images.js';
@@ -485,6 +486,17 @@ async function handle(req,res){
     if(req.method==='DELETE'&&p==='/api/admin/calendar'){
       const date=url.searchParams.get('date');if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return fail(res,400,'Data inválida.');
       db.prepare('DELETE FROM special_dates WHERE date=?').run(date);return json(res,200,{ok:true});
+    }
+    if(req.method==='PUT'&&p==='/api/admin/time-blocks'){
+      const input=await body(req);let blocks;
+      try{blocks=addTimeBlock(allSettings().timeBlocks,input,randomBytes(8).toString('hex'));}catch(error){return fail(res,400,error.message);}
+      db.prepare("INSERT INTO settings(key,value) VALUES('timeBlocks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(blocks);
+      return json(res,200,{timeBlocks:JSON.parse(blocks)});
+    }
+    if(req.method==='DELETE'&&p==='/api/admin/time-blocks'){
+      let blocks;try{blocks=removeTimeBlock(allSettings().timeBlocks,url.searchParams.get('id')||'');}catch(error){return fail(res,404,error.message);}
+      db.prepare("INSERT INTO settings(key,value) VALUES('timeBlocks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(blocks);
+      return json(res,200,{timeBlocks:JSON.parse(blocks)});
     }
     const hideOrderPath=p.match(/^\/api\/admin\/orders\/(\d+)$/);
     if(req.method==='DELETE'&&hideOrderPath){const id=Number(hideOrderPath[1]);const hidden=db.prepare("UPDATE orders SET panel_hidden_at=? WHERE id=? AND COALESCE(panel_hidden_at,'')='' RETURNING id").get(now(),id);if(!hidden)return fail(res,404,'Pedido não encontrado nas listas.');event(id,'panel_hidden','Pedido removido das listas administrativas; registro financeiro preservado.');return json(res,200,{ok:true,id});}
