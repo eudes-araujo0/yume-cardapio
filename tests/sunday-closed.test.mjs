@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { dayPlan, serviceAt } from '../schedule.js';
+import { addTimeBlock, removeTimeBlock, timeBlocks } from '../time-blocks.js';
 
 const settings={
   breakfastStart:'06:30', breakfastEnd:'09:30',
@@ -50,4 +51,30 @@ assert.equal(mondayBreakfast.nextTransitionMs,120*60*1000+150);
 
 // O dono ainda pode liberar um turno manualmente pelo painel.
 assert.equal(serviceAt(new Date('2026-11-01T11:00:00Z'),{...settings,periodOverride:'dinner'}).acceptingOrders,true);
+
+const blocked=addTimeBlock('[]',{date:'2026-11-20',start:'19:00',end:'20:00',reason:'Pausa na cozinha'},'pause-1');
+assert.equal(timeBlocks(blocked).length,1);
+assert.throws(()=>addTimeBlock(blocked,{date:'2026-11-20',start:'19:30',end:'20:30'},'pause-2'),/Já existe uma pausa/);
+assert.throws(()=>addTimeBlock(blocked,{date:'2026-11-20',start:'20:00',end:'19:00'},'pause-2'),/intervalo válido/);
+const pausedSettings={...settings,timeBlocks:blocked};
+const beforePause=serviceAt(new Date('2026-11-20T21:30:00Z'),pausedSettings);
+assert.equal(beforePause.period,'dinner');
+assert.equal(beforePause.acceptingOrders,true);
+assert.equal(beforePause.nextTransitionMs,30*60*1000+150);
+const duringPause=serviceAt(new Date('2026-11-20T22:30:00Z'),pausedSettings);
+assert.equal(duringPause.period,'closed');
+assert.equal(duringPause.acceptingOrders,false);
+assert.equal(duringPause.nextOpening,'Hoje às 20:00 · sushi e jantar');
+assert.equal(duringPause.nextOpeningByPeriod.dinner,'hoje às 20:00');
+assert.equal(duringPause.nextTransitionMs,30*60*1000+150);
+assert.equal(duringPause.nextOpeningMs,30*60*1000+150);
+assert.equal(serviceAt(new Date('2026-11-20T23:00:00Z'),pausedSettings).acceptingOrders,true);
+assert.equal(serviceAt(new Date('2026-11-20T22:30:00Z'),{...pausedSettings,periodOverride:'dinner'}).acceptingOrders,false);
+assert.equal(dayPlan('2026-11-20',pausedSettings).blocks.length,1);
+assert.equal(timeBlocks(removeTimeBlock(blocked,'pause-1')).length,0);
+const openingPause=addTimeBlock('[]',{date:'2026-11-20',start:'17:00',end:'19:00'},'pause-2');
+assert.equal(serviceAt(new Date('2026-11-20T21:30:00Z'),{...settings,timeBlocks:openingPause}).nextOpening,'Hoje às 19:00 · sushi e jantar');
+const closingPause=addTimeBlock('[]',{date:'2026-11-20',start:'22:00',end:'23:30'},'pause-3');
+assert.equal(serviceAt(new Date('2026-11-21T01:30:00Z'),{...settings,timeBlocks:closingPause}).nextOpening,'Amanhã às 06:30 · café da manhã');
+assert.equal(serviceAt(new Date('2026-11-20T22:30:00Z'),{...pausedSettings,periodOverride:'closed'}).acceptingOrders,false);
 

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import QRCode from 'qrcode';
 import { query,ensureDatabase } from './db.js';
 import { serviceAt,calendarDays,localStamp } from '../schedule.js';
+import { addTimeBlock,removeTimeBlock } from '../time-blocks.js';
 import { orderWindowStart,splitOrdersByLocalDay } from '../order-history.js';
 import { revenueWindow,buildRevenueReport } from '../revenue.js';
 import { buildReceipt,buildTableBill,buildPersonBill,receiptText,sampleOrder } from '../receipt.js';
@@ -734,6 +735,18 @@ async function adminRoutes(req,res,path,url){
     const date=url.searchParams.get('date');
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return fail(res,400,'Data inválida.');
     await query('DELETE FROM special_dates WHERE date=$1',[date]);return send(res,200,{ok:true});
+  }
+  if(req.method==='PUT'&&path==='/api/admin/time-blocks'){
+    const input=await body(req),current=await settings();
+    let blocks;try{blocks=addTimeBlock(current.timeBlocks,input,randomBytes(8).toString('hex'));}catch(error){return fail(res,400,error.message);}
+    await query("INSERT INTO settings(key,value) VALUES('timeBlocks',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[blocks]);
+    return send(res,200,{timeBlocks:JSON.parse(blocks)});
+  }
+  if(req.method==='DELETE'&&path==='/api/admin/time-blocks'){
+    const id=clean(url.searchParams.get('id')),current=await settings();
+    let blocks;try{blocks=removeTimeBlock(current.timeBlocks,id);}catch(error){return fail(res,404,error.message);}
+    await query("INSERT INTO settings(key,value) VALUES('timeBlocks',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[blocks]);
+    return send(res,200,{timeBlocks:JSON.parse(blocks)});
   }
   const hideOrderPath=path.match(/^\/api\/admin\/orders\/(\d+)$/);
   if(req.method==='DELETE'&&hideOrderPath){

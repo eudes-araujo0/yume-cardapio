@@ -1,4 +1,5 @@
 // Horários e feriados de Palmares/PE. Datas locais sempre em America/Sao_Paulo.
+import { timeBlocks } from './time-blocks.js';
 const fixedHolidays = new Map([
   ['01-01', 'Confraternização Universal'], ['03-06', 'Data Magna de Pernambuco'],
   ['04-21', 'Tiradentes'], ['05-01', 'Dia do Trabalhador'],
@@ -41,7 +42,7 @@ export function dayPlan(day, settings, specialDates=[]) {
   const closed=override?.kind==='closed'||(sunday&&!['open','breakfast','dinner'].includes(override?.kind));
   const breakfastOpen=!closed&&override?.kind!=='dinner';
   const dinnerOpen=!closed&&override?.kind!=='breakfast';
-  return {date:day,sunday,closed,breakfastOpen,dinnerOpen,overrideKind:override?.kind||'',holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
+  return {date:day,sunday,closed,breakfastOpen,dinnerOpen,blocks:timeBlocks(settings.timeBlocks).filter(block=>block.date===day).map(({start,end})=>({start,end})),overrideKind:override?.kind||'',holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
     breakfastEnd:special?settings.holidayBreakfastEnd:settings.breakfastEnd,
     dinnerStart:settings.dinnerStart,dinnerEnd:settings.dinnerEnd};
 }
@@ -61,33 +62,50 @@ export function localStamp(date=new Date()) {
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
   return {date:`${parts.year}-${parts.month}-${parts.day}`,time:`${parts.hour}:${parts.minute}`,second:Number(parts.second)};
 }
+const seconds=value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60;
+function periodAt(plan,time,settings){
+  let period=plan.closed?'closed':plan.breakfastOpen&&time>=plan.breakfastStart&&time<plan.breakfastEnd?'breakfast':plan.dinnerOpen&&time>=plan.dinnerStart&&time<plan.dinnerEnd?'dinner':'closed';
+  if(settings.periodOverride!=='auto')period=settings.periodOverride;
+  if(plan.blocks.some(block=>time>=block.start&&time<block.end))period='closed';
+  return period;
+}
+function nextAvailable(day,time,settings,specialDates,wanted){
+  if(settings.periodOverride==='closed'||settings.periodOverride!=='auto'&&wanted&&wanted!==settings.periodOverride)return null;
+  for(let offset=0;offset<=370;offset++){
+    const plan=dayPlan(shiftDay(day,offset),settings,specialDates);
+    const candidates=[
+      ...(settings.periodOverride!=='auto'&&settings.periodOverride!=='closed'?['00:00']:[]),
+      ...(plan.breakfastOpen?[plan.breakfastStart]:[]),
+      ...(plan.dinnerOpen?[plan.dinnerStart]:[]),
+      ...plan.blocks.map(block=>block.end)
+    ];
+    for(const start of [...new Set(candidates)].sort()){
+      if(offset===0&&start<=time)continue;
+      const period=periodAt(plan,start,settings);
+      if(period!=='closed'&&(!wanted||period===wanted))return {plan,offset,start,period};
+    }
+  }
+  return null;
+}
 export function serviceAt(date,settings,specialDates=[]) {
   const local=localStamp(date),plan=dayPlan(local.date,settings,specialDates);
   const t=local.time;
-  let period=plan.closed?'closed':plan.breakfastOpen&&t>=plan.breakfastStart&&t<plan.breakfastEnd?'breakfast':plan.dinnerOpen&&t>=plan.dinnerStart&&t<plan.dinnerEnd?'dinner':'closed';
-  if(settings.periodOverride!=='auto')period=settings.periodOverride;
+  const period=periodAt(plan,t,settings);
   const browsePeriod=period==='closed'?'all':period;
-  const next=nextOpenDay(local.date,settings,specialDates);
-  const nextBreakfast=nextOpenDay(local.date,settings,specialDates,'breakfast');
-  const nextDinner=nextOpenDay(local.date,settings,specialDates,'dinner');
-  const todayOpenings=[...(plan.breakfastOpen?[{start:plan.breakfastStart,label:'café da manhã'}]:[]),...(plan.dinnerOpen?[{start:plan.dinnerStart,label:'sushi e jantar'}]:[])];
-  const nextPlanOpening=next.plan.breakfastOpen?{start:next.plan.breakfastStart,label:'café da manhã'}:{start:next.plan.dinnerStart,label:'sushi e jantar'};
-  const todayNext=todayOpenings.find(slot=>t<slot.start);
-  let nextOpening='';
-  if(period==='closed') {
-    nextOpening=todayNext?`Hoje às ${todayNext.start} · ${todayNext.label}`:`${nextDayLabel(next,true)} às ${nextPlanOpening.start} · ${nextPlanOpening.label}`;
-  }
+  const next=nextAvailable(local.date,t,settings,specialDates);
+  const nextBreakfast=nextAvailable(local.date,t,settings,specialDates,'breakfast');
+  const nextDinner=nextAvailable(local.date,t,settings,specialDates,'dinner');
+  const label=slot=>slot.period==='breakfast'?'café da manhã':'sushi e jantar';
+  const nextOpening=period==='closed'?(next?`${next.offset===0?'Hoje':nextDayLabel(next,true)} às ${next.start} · ${label(next)}`:'após liberação no painel'):'';
   const nextOpeningByPeriod={
-    breakfast:plan.breakfastOpen&&t<plan.breakfastStart?`hoje às ${plan.breakfastStart}`:`${nextDayLabel(nextBreakfast)} às ${nextBreakfast.plan.breakfastStart}`,
-    dinner:plan.dinnerOpen&&t<plan.dinnerStart?`hoje às ${plan.dinnerStart}`:`${nextDayLabel(nextDinner)} às ${nextDinner.plan.dinnerStart}`
+    breakfast:nextBreakfast?`${nextBreakfast.offset===0?'hoje':nextDayLabel(nextBreakfast)} às ${nextBreakfast.start}`:'após liberação no painel',
+    dinner:nextDinner?`${nextDinner.offset===0?'hoje':nextDayLabel(nextDinner)} às ${nextDinner.start}`:'após liberação no painel'
   };
-  const nowSeconds=Number(t.slice(0,2))*3600+Number(t.slice(3))*60+local.second;
-  const boundaries=[...(plan.breakfastOpen?[plan.breakfastStart,plan.breakfastEnd]:[]),...(plan.dinnerOpen?[plan.dinnerStart,plan.dinnerEnd]:[])].map(value=>Number(value.slice(0,2))*3600+Number(value.slice(3))*60).filter(value=>value>nowSeconds);
-  const nextBoundary=boundaries.length?Math.min(...boundaries):next.offset*86400+Number(nextPlanOpening.start.slice(0,2))*3600+Number(nextPlanOpening.start.slice(3))*60;
-  const nextTransitionMs=(nextBoundary-nowSeconds)*1000+150;
-  const openings=todayOpenings.map(slot=>Number(slot.start.slice(0,2))*3600+Number(slot.start.slice(3))*60).filter(value=>value>nowSeconds);
-  const nextOpenBoundary=openings.length?Math.min(...openings):next.offset*86400+Number(nextPlanOpening.start.slice(0,2))*3600+Number(nextPlanOpening.start.slice(3))*60;
-  const nextOpeningMs=(nextOpenBoundary-nowSeconds)*1000+150;
+  const nowSeconds=seconds(t)+local.second;
+  const boundaries=[...(plan.breakfastOpen?[plan.breakfastStart,plan.breakfastEnd]:[]),...(plan.dinnerOpen?[plan.dinnerStart,plan.dinnerEnd]:[]),...plan.blocks.flatMap(block=>[block.start,block.end])].map(seconds).filter(value=>value>nowSeconds);
+  const nextBoundary=boundaries.length?Math.min(...boundaries):next?next.offset*86400+seconds(next.start):0;
+  const nextTransitionMs=nextBoundary?(nextBoundary-nowSeconds)*1000+150:0;
+  const nextOpeningMs=next?(next.offset*86400+seconds(next.start)-nowSeconds)*1000+150:0;
   return {period,browsePeriod,plan,localTime:t,localDate:local.date,nextOpening,nextOpeningByPeriod,nextTransitionMs,nextOpeningMs,acceptingOrders:period!=='closed'&&settings.openOrders==='true'};
 }
 
