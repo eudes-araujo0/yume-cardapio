@@ -61,9 +61,9 @@ function openPanel(id){$('#overlay').classList.remove('hidden');requestAnimation
 function closePanels(){document.querySelectorAll('.modal-shell.open,.cart-drawer.open').forEach(el=>{el.classList.remove('open');el.setAttribute('aria-hidden','true')});$('#overlay').classList.remove('open');setTimeout(()=>$('#overlay').classList.add('hidden'),240);document.body.style.overflow='';}
 function periodCopy(){
   const {period,plan,settings,localTime,nextOpening,acceptingOrders}=state.bootstrap;
-  const label=period==='breakfast'?'Café da manhã':period==='dinner'?'Sushi & jantar':plan.sunday?'Fechado aos domingos':'Cardápio para consulta';
+  const label=period==='breakfast'?'Café da manhã':period==='dinner'?'Sushi & jantar':plan.monday?'Fechado às segundas':'Cardápio para consulta';
   const hours=period==='breakfast'?`${plan.breakfastStart}–${plan.breakfastEnd}`:`${plan.dinnerStart}–${plan.dinnerEnd}`;
-  const note=plan.sunday?'Domingo em Palmares':plan.holiday?`Feriado · ${plan.holiday.name}`:'Palmares · PE';
+  const note=plan.monday?'Segunda-feira em Palmares':plan.holiday?`Feriado · ${plan.holiday.name}`:'Palmares · PE';
   const availability=$('#availability');
   if(availability)availability.innerHTML=`<small>${esc(note.toUpperCase())} · ${esc(localTime)}</small><strong><i class="status-dot ${!acceptingOrders?'closed':''}"></i> ${esc(label)}</strong><p>${!acceptingOrders?(period==='closed'?`Pedidos reabrem: ${esc(nextOpening)}`:'Pedidos pausados pelo restaurante'):settings.demoOverride?'Pedidos disponíveis agora':`Aceitando pedidos · ${esc(hours)}`}</p>`;
 }
@@ -74,7 +74,7 @@ function adaptPage(){
   const setText=(selector,value)=>{const el=$(selector);if(el)el.textContent=value;};
   const setHtml=(selector,value)=>{const el=$(selector);if(el)el.innerHTML=value;};
   const opening=b.nextOpening.replace(/^Hoje/,'hoje').replace(/^Amanhã/,'amanhã').replace(/^Na /,'na ');
-  const status=b.acceptingOrders?'Aceitando pedidos agora':b.period==='closed'?b.plan.sunday?`Domingo fechado para pedidos · Reabrimos ${opening}`:`Pedidos reabrem ${opening}`:'Pedidos pausados pelo restaurante';
+  const status=b.acceptingOrders?'Aceitando pedidos agora':b.period==='closed'?b.plan.monday?`Segunda-feira fechada para pedidos · Reabrimos ${opening}`:`Pedidos reabrem ${opening}`:'Pedidos pausados pelo restaurante';
   const action=b.acceptingOrders?'Fazer meu pedido':'Explorar cardápio';
   document.body.classList.toggle('morning-theme',morning);
   document.body.classList.toggle('dinner-theme',b.period==='dinner');
@@ -119,9 +119,9 @@ function adaptPage(){
   setHtml('.menu-section-eyebrow',`<span class="eyebrow-line"></span> ${theme.sectionEyebrow}`);
   setHtml('.menu-section h2',theme.sectionTitle);
   setText('.menu-section .section-head p',theme.sectionDescription);
-  const exceptionalSunday=b.plan.sunday&&!b.plan.closed;
-  const sundayHours=[b.plan.breakfastOpen?`café ${b.plan.breakfastStart}–${b.plan.breakfastEnd}`:'',b.plan.dinnerOpen?`sushi e jantar ${b.plan.dinnerStart}–${b.plan.dinnerEnd}`:''].filter(Boolean).join(' · ');
-  const hours=exceptionalSunday?`Abertura excepcional neste domingo · ${sundayHours}`:closed?`Café regional: seg–sáb ${b.settings.breakfastStart}–${b.settings.breakfastEnd}; feriados ${b.settings.holidayBreakfastStart}–${b.settings.holidayBreakfastEnd} · Sushi e jantar: seg–sáb ${b.settings.dinnerStart}–${b.settings.dinnerEnd} · Domingos fechados para pedidos`:morning?`Café regional: seg–sáb ${b.settings.breakfastStart}–${b.settings.breakfastEnd}; feriados ${b.settings.holidayBreakfastStart}–${b.settings.holidayBreakfastEnd} · Domingos fechados`:`Sushi e jantar: seg–sáb ${b.settings.dinnerStart}–${b.settings.dinnerEnd} · Domingos fechados`;
+  const exceptionalMonday=b.plan.monday&&!b.plan.closed;
+  const mondayHours=[b.plan.breakfastOpen?`café ${b.plan.breakfastStart}–${b.plan.breakfastEnd}`:'',b.plan.dinnerOpen?`sushi e jantar ${b.plan.dinnerStart}–${b.plan.dinnerEnd}`:''].filter(Boolean).join(' · ');
+  const hours=exceptionalMonday?`Abertura excepcional nesta segunda-feira · ${mondayHours}`:closed?`Café regional: ter–dom ${b.settings.breakfastStart}–${b.settings.breakfastEnd}; feriados ${b.settings.holidayBreakfastStart}–${b.settings.holidayBreakfastEnd} · Sushi e jantar: ter–dom ${b.settings.dinnerStart}–${b.settings.dinnerEnd} · Segundas fechadas para pedidos`:morning?`Café regional: ter–dom ${b.settings.breakfastStart}–${b.settings.breakfastEnd}; feriados ${b.settings.holidayBreakfastStart}–${b.settings.holidayBreakfastEnd} · Segundas fechadas`:`Sushi e jantar: ter–dom ${b.settings.dinnerStart}–${b.settings.dinnerEnd} · Segundas fechadas`;
   document.querySelectorAll('.service-hours').forEach(el=>el.textContent=hours);
   if(menuTwo){setText('.menu-two-tagline',closed?'Café regional, sushi e jantar para consultar com calma.':morning?'Café da manhã regional feito com carinho para começar o dia.':'Sushi e jantar preparados para a sua noite.');const fees=(b.deliveryNeighborhoods||[]).map(zone=>zone.fee);setText('#menu-two-delivery-fee',fees.length?`Entrega conforme o bairro · ${money(Math.min(...fees))} a ${money(Math.max(...fees))}`:'Consulte a taxa ao escolher seu bairro');}
   document.body.classList.add('theme-ready');
