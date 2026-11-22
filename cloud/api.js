@@ -207,7 +207,7 @@ async function publicRoutes(req,res,path,url){
   }
   if(req.method==='POST'&&path==='/api/orders'){
     const input=await body(req),current=await settings(),shift=await service(current),period=shift.period;
-    if(!shift.acceptingOrders)return fail(res,409,shift.plan.sunday&&shift.period==='closed'?'Aos domingos não recebemos pedidos. Consulte o cardápio e volte na próxima abertura.':'Pedidos indisponíveis neste horário. Consulte a próxima abertura no cardápio.');
+    if(!shift.acceptingOrders)return fail(res,409,shift.plan.monday&&shift.period==='closed'?'Às segundas não recebemos pedidos. Consulte o cardápio e volte na próxima abertura.':'Pedidos indisponíveis neste horário. Consulte a próxima abertura no cardápio.');
     const customer=clean(input.customer).slice(0,80),phone=clean(input.phone).replace(/\D/g,''),fulfillment=clean(input.fulfillment),address=clean(input.address).slice(0,180),reference=clean(input.reference).slice(0,100),payment=fulfillment==='table'?'Pagamento na mesa':clean(input.payment).slice(0,40),notes=clean(input.notes).slice(0,350);
     const tableMode=fulfillment==='table',tableNumber=Number(input.tableNumber),tableCode=clean(input.tableCode);
     if(customer.length<2||!['delivery','pickup','table'].includes(fulfillment)||!tableMode&&(phone.length<10||!['Dinheiro na entrega','InfinitePay','InfinitePay Demo'].includes(payment)||payment==='InfinitePay Demo'&&process.env.NODE_ENV!=='test'))return fail(res,400,'Preencha os dados necessários para o pedido.');
