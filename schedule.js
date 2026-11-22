@@ -38,11 +38,12 @@ export function dayPlan(day, settings, specialDates=[]) {
   const override=specialDates.find(x=>x.date===day);
   const holiday=holidayFor(day,specialDates);
   const sunday=new Date(`${day}T12:00:00Z`).getUTCDay()===0;
+  const monday=new Date(`${day}T12:00:00Z`).getUTCDay()===1;
   const special=!!holiday;
-  const closed=override?.kind==='closed'||(sunday&&!['open','breakfast','dinner'].includes(override?.kind));
+  const closed=override?.kind==='closed'||(monday&&!['open','breakfast','dinner'].includes(override?.kind));
   const breakfastOpen=!closed&&override?.kind!=='dinner';
   const dinnerOpen=!closed&&override?.kind!=='breakfast';
-  return {date:day,sunday,closed,breakfastOpen,dinnerOpen,blocks:timeBlocks(settings.timeBlocks).filter(block=>block.date===day).map(({start,end})=>({start,end})),overrideKind:override?.kind||'',holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
+  return {date:day,sunday,monday,closed,breakfastOpen,dinnerOpen,blocks:timeBlocks(settings.timeBlocks).filter(block=>block.date===day).map(({start,end})=>({start,end})),overrideKind:override?.kind||'',holiday,special,breakfastStart:special?settings.holidayBreakfastStart:settings.breakfastStart,
     breakfastEnd:special?settings.holidayBreakfastEnd:settings.breakfastEnd,
     dinnerStart:settings.dinnerStart,dinnerEnd:settings.dinnerEnd};
 }
