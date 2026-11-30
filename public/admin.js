@@ -323,7 +323,7 @@ function renderPayments(){
 }
 function renderFiscal(){return `${heading('DOCUMENTOS & COMANDAS','Fiscal','Diferencie a comanda interna da emissão de nota fiscal eletrônica.') }<div class="notice-box">A emissão fiscal real exige integração com um emissor, credenciamento do estabelecimento, certificado digital e configuração tributária. Esta demonstração não emite documentos com validade fiscal.</div><div class="fiscal-cards"><div class="fiscal-card"><div class="symbol">▤</div><h3>Comanda não fiscal</h3><p>Pronta para a operação local. Cada pedido gera uma comanda interna com itens, observações, cliente e total, além da possibilidade de reimprimir.</p><ul><li>Impressão automática pela estação local</li><li>Histórico e tentativas registrados</li><li>Prévia de comanda em cada pedido</li></ul><span class="status-pill printed">● Disponível na demo</span></div><div class="fiscal-card"><div class="symbol">▧</div><h3>NFC-e / DANFE</h3><p>Módulo previsto para integrar um emissor fiscal adequado ao estado e à empresa. A emissão e autorização são etapas distintas da impressão do DANFE.</p><ul><li>Credenciamento e CSC</li><li>Certificado digital e dados tributários</li><li>Integração, homologação e contingência</li></ul><span class="status-pill simulated">● Aguardando dados fiscais</span></div></div><div class="panel" style="margin-top:19px"><div class="panel-head"><h2>Para ativar a emissão real</h2></div><div class="panel-body"><p class="mini-chart">São necessários CNPJ, inscrição estadual, UF, regime tributário, certificado, CSC e provedor fiscal definido com o contador. O documento fiscal só será apresentado como emitido após autorização do fisco.</p></div></div>`;}
 function renderMonthlyReminder(){
-  const rule='A mensalidade do site vence todo dia 1 e deve ser paga até as 23h59 desse dia, no horário de Palmares.';
+  const rule='A mensalidade do site vence todo dia 1, evite juros e encargos.';
   const invoices=state.monthlyData?.invoices;
   let title='Vencimento da mensalidade';
   if(invoices){
@@ -336,7 +336,7 @@ function renderMonthlyReminder(){
     else if(due===today)title=`Vence hoje (${formatted}): mensalidade de ${money(invoice.amount)}`;
     else title=`Próxima mensalidade: ${money(invoice.amount)} em ${formatted}`;
   }
-  return `<aside class="notice-box monthly-reminder" aria-label="Aviso de mensalidade"><div><strong>${esc(title)}</strong><p>${rule}</p></div><button class="btn btn-outline btn-small" type="button" data-view="monthly">Ver mensalidades →</button></aside>`;
+  return `<aside class="monthly-reminder" aria-label="Aviso de mensalidade"><div><strong>${esc(title)}</strong><p>${rule}</p></div><button class="btn btn-small" type="button" data-view="monthly">Ver mensalidades →</button></aside>`;
 }
 function renderMonthly(){
   const data=state.monthlyData;
