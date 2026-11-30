@@ -449,6 +449,9 @@
   .table-manager-footer{padding:11px 18px calc(11px + env(safe-area-inset-bottom));justify-content:stretch}
   .table-manager-footer .btn{flex:1 1 auto}
 }
+.monthly-reminder{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px}
+.monthly-reminder strong{font-size:14px}
+.monthly-reminder p{margin:3px 0 0}
 .monthly-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
 .monthly-card{background:#fff;border:1px solid #e0e7dc;padding:22px;display:flex;flex-direction:column;align-items:flex-start;min-height:220px}
 .monthly-card.monthly-paid{background:#f3f7f0}
@@ -469,4 +472,3 @@
 .time-block-row small{display:block;margin-top:3px;font-size:10px;color:#777e75}
 @media(max-width:900px){.time-block-form{grid-template-columns:repeat(2,minmax(0,1fr))}.time-block-form label:nth-child(2){grid-column:auto}.time-block-form button{grid-column:1/-1}}
 @media(max-width:550px){.time-block-row{align-items:flex-start;flex-direction:column}.time-block-row button{width:100%}}
-

@@ -20,7 +20,7 @@ import { personKey,tableAccountSummary } from './table-account.js';
 import { TABLE_COUNT } from './table-config.js';
 import { suggestedCategoryOrder,validCategoryOrder } from './menu-order.js';
 import { deliveryNeighborhood,deliveryNeighborhoods,deliveryNeighborhoodName } from './delivery-zones.js';
-import { billingMonths,billingReady,createBillingLink,verifyBillingPayment } from './monthly-billing.js';
+import { billingMonths,billingReady,createBillingLink,verifyBillingPayment,overdueInvoiceSql } from './monthly-billing.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -394,11 +394,12 @@ async function handle(req,res){
   if(p.startsWith('/api/admin/')){
     if(!signedIn(req))return fail(res,401,'Acesso administrativo necessário.');
     if(req.method==='GET'&&p==='/api/admin/session')return json(res,200,{ok:true});
-    if(req.method==='GET'&&p==='/api/admin/monthly')return json(res,200,{invoices:db.prepare('SELECT * FROM monthly_invoices ORDER BY month').all(),configured:billingReady(),handle:'eudes-junior12'});
+    if(req.method==='GET'&&p==='/api/admin/monthly')return json(res,200,{invoices:db.prepare('SELECT * FROM monthly_invoices ORDER BY month').all(),localDate:localStamp().date,configured:billingReady(),handle:'eudes-junior12'});
     const monthlyCheckout=p.match(/^\/api\/admin\/monthly\/(\d{4}-\d{2})\/checkout$/);
     if(req.method==='POST'&&monthlyCheckout){const invoice=db.prepare('SELECT * FROM monthly_invoices WHERE month=?').get(monthlyCheckout[1]);if(!invoice)return fail(res,404,'Mensalidade não encontrada.');if(invoice.status!=='pending')return fail(res,409,'Esta mensalidade já está paga.');if(invoice.payment_url)return json(res,200,{url:invoice.payment_url});try{const link=await createBillingLink(invoice);db.prepare("UPDATE monthly_invoices SET payment_url=? WHERE month=? AND status='pending'").run(link,invoice.month);return json(res,200,{url:link});}catch(error){return fail(res,502,error.message);}}
     const monthlyVerify=p.match(/^\/api\/admin\/monthly\/(\d{4}-\d{2})\/verify$/);
     if(req.method==='POST'&&monthlyVerify){const invoice=db.prepare('SELECT * FROM monthly_invoices WHERE month=?').get(monthlyVerify[1]);if(!invoice)return fail(res,404,'Mensalidade não encontrada.');if(invoice.status!=='pending')return json(res,200,{paid:true});const input=await body(req),transaction=clean(input.transaction_nsu),slug=clean(input.slug);try{const paid=await verifyBillingPayment(invoice,transaction,slug);if(paid)db.prepare("UPDATE monthly_invoices SET status='paid_online',paid_at=?,transaction_nsu=?,slug=? WHERE month=? AND status='pending'").run(now(),transaction,slug,invoice.month);return json(res,200,{paid});}catch{return fail(res,502,'Não foi possível verificar a mensalidade agora.');}}
+    if(db.prepare(overdueInvoiceSql+'? ORDER BY due_on LIMIT 1').get(localStamp().date))return fail(res,402,'Mensalidade vencida. Regularize o pagamento para acessar o painel.');
     if(req.method==='GET'&&p==='/api/admin/revenue'){
       const date=url.searchParams.get('date')||localStamp().date;
       if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(`${date}T12:00:00Z`))||new Date(`${date}T12:00:00Z`).toISOString().slice(0,10)!==date||date>localStamp().date)return fail(res,400,'Escolha uma data válida até hoje.');
@@ -602,4 +603,3 @@ async function handle(req,res){
 }
 const server=http.createServer((req,res)=>{handle(req,res).catch(e=>{console.error(e);if(!res.headersSent)fail(res,500,e instanceof SyntaxError?'JSON inválido.':'Erro interno.');});});
 server.listen(port,'127.0.0.1',()=>console.log(`Yume demo: http://localhost:${port}`));
-

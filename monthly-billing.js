@@ -2,6 +2,7 @@
 const endpoint='https://api.checkout.infinitepay.io';
 export const BILLING_HANDLE='eudes-junior12';
 export const MONTHLY_AMOUNT=13000;
+export const overdueInvoiceSql="SELECT month FROM monthly_invoices WHERE status='pending' AND due_on < ";
 export const billingMonths=Array.from({length:12},(_,index)=>{
   const date=new Date(Date.UTC(2026,10+index,1));
   const month=date.toISOString().slice(0,7);

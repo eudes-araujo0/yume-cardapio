@@ -16,7 +16,7 @@ import { TABLE_COUNT } from '../table-config.js';
 import { validCategoryOrder } from '../menu-order.js';
 import { deliveryNeighborhood,deliveryNeighborhoods,deliveryNeighborhoodName } from '../delivery-zones.js';
 import {queueOnlinePaymentEmail,queueInfinitePayReceiptEmail,queueTablePaymentEmail,queueTestOwnerEmail,sendOwnerEmail,retryOwnerEmails,validInfinitePayReceiptUrl} from './owner-email.js';
-import { billingReady,createBillingLink,verifyBillingPayment } from '../monthly-billing.js';
+import { billingReady,createBillingLink,verifyBillingPayment,overdueInvoiceSql } from '../monthly-billing.js';
 
 const adminPage=readFileSync(new URL('../public/admin.html',import.meta.url),'utf8');
 const adminLoginPage=readFileSync(new URL('../public/admin-login.html',import.meta.url),'utf8');
@@ -367,7 +367,7 @@ async function adminRoutes(req,res,path,url){
   if(!path.startsWith('/api/admin/'))return null;
   if(!loggedIn(req))return fail(res,401,'Acesso administrativo necessário.');
   if(req.method==='GET'&&path==='/api/admin/session')return send(res,200,{ok:true});
-  if(req.method==='GET'&&path==='/api/admin/monthly')return send(res,200,{invoices:await query('SELECT * FROM monthly_invoices ORDER BY month'),configured:billingReady(),handle:'eudes-junior12'});
+  if(req.method==='GET'&&path==='/api/admin/monthly')return send(res,200,{invoices:await query('SELECT * FROM monthly_invoices ORDER BY month'),localDate:localStamp().date,configured:billingReady(),handle:'eudes-junior12'});
   const monthlyCheckout=path.match(/^\/api\/admin\/monthly\/(\d{4}-\d{2})\/checkout$/);
   if(req.method==='POST'&&monthlyCheckout){
     const invoice=(await query('SELECT * FROM monthly_invoices WHERE month=$1',[monthlyCheckout[1]]))[0];
@@ -386,6 +386,7 @@ async function adminRoutes(req,res,path,url){
     try{const paid=await verifyBillingPayment(invoice,transaction,slug);if(paid)await query("UPDATE monthly_invoices SET status='paid_online',paid_at=$1,transaction_nsu=$2,slug=$3 WHERE month=$4 AND status='pending'",[now(),transaction,slug,invoice.month]);return send(res,200,{paid});}
     catch{return fail(res,502,'Não foi possível verificar a mensalidade agora.');}
   }
+  if((await query(overdueInvoiceSql+'$1 ORDER BY due_on LIMIT 1',[localStamp().date])).length)return fail(res,402,'Mensalidade vencida. Regularize o pagamento para acessar o painel.');
   if(req.method==='GET'&&path==='/api/admin/revenue'){
     const date=url.searchParams.get('date')||localStamp().date;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(`${date}T12:00:00Z`))||new Date(`${date}T12:00:00Z`).toISOString().slice(0,10)!==date||date>localStamp().date)return fail(res,400,'Escolha uma data válida até hoje.');
@@ -963,4 +964,3 @@ export default async function handleCloudApi(req,res){
     return fail(res,error instanceof SyntaxError?400:500,error instanceof SyntaxError?'JSON inválido.':'Erro interno.');
   }
 }
-

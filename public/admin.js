@@ -33,7 +33,7 @@ Ele já está a caminho do endereço cadastrado. 😊
 Obrigado por escolher a Yume! 🍣`;
 const state={data:null,view:'overview',timer:null,shiftTimer:null,polling:false,lastMarkup:'',lastView:'',calendarMonth:null,calendarDays:null,productSearch:'',productPeriod:'all',showInactive:false,categoryOrderDraft:null,categoryOrderOpen:false,samplePreview:null,printTestBusy:false,printerInventory:null,tableDetail:null,tableManagerTab:'people',tableSearch:'',tableResponsible:'',tableSelectedProduct:null,orderSoundEnabled:false,seenKitchenOrders:null,archiveChannel:'all',archiveSearch:'',revenuePeriod:'day',revenueDate:'',revenueData:null,revenueLoadedAt:0,monthlyData:null};
 function toast(msg){const el=$('#admin-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3600);}
-async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
+async function api(path,options={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...options});if(r.status===402)location.replace('/mensalidade.html'+location.search);let d;try{d=await r.json()}catch{d={error:'Erro de conexão.'}}if(!r.ok)throw new Error(d.error||'Falha na operação.');return d;}
 function playOrderSound(){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)return;
@@ -322,6 +322,22 @@ function renderPayments(){
     <div class="notice-box green">As mesas são pagas ao fechar a conta com a equipe; registre o recebimento em Mesas presenciais. Pagamento online de entrega e retirada aparece para clientes quando a integração estiver pronta.</div>`;
 }
 function renderFiscal(){return `${heading('DOCUMENTOS & COMANDAS','Fiscal','Diferencie a comanda interna da emissão de nota fiscal eletrônica.') }<div class="notice-box">A emissão fiscal real exige integração com um emissor, credenciamento do estabelecimento, certificado digital e configuração tributária. Esta demonstração não emite documentos com validade fiscal.</div><div class="fiscal-cards"><div class="fiscal-card"><div class="symbol">▤</div><h3>Comanda não fiscal</h3><p>Pronta para a operação local. Cada pedido gera uma comanda interna com itens, observações, cliente e total, além da possibilidade de reimprimir.</p><ul><li>Impressão automática pela estação local</li><li>Histórico e tentativas registrados</li><li>Prévia de comanda em cada pedido</li></ul><span class="status-pill printed">● Disponível na demo</span></div><div class="fiscal-card"><div class="symbol">▧</div><h3>NFC-e / DANFE</h3><p>Módulo previsto para integrar um emissor fiscal adequado ao estado e à empresa. A emissão e autorização são etapas distintas da impressão do DANFE.</p><ul><li>Credenciamento e CSC</li><li>Certificado digital e dados tributários</li><li>Integração, homologação e contingência</li></ul><span class="status-pill simulated">● Aguardando dados fiscais</span></div></div><div class="panel" style="margin-top:19px"><div class="panel-head"><h2>Para ativar a emissão real</h2></div><div class="panel-body"><p class="mini-chart">São necessários CNPJ, inscrição estadual, UF, regime tributário, certificado, CSC e provedor fiscal definido com o contador. O documento fiscal só será apresentado como emitido após autorização do fisco.</p></div></div>`;}
+function renderMonthlyReminder(){
+  const rule='A mensalidade do site vence todo dia 1 e deve ser paga até as 23h59 desse dia, no horário de Palmares.';
+  const invoices=state.monthlyData?.invoices;
+  let title='Vencimento da mensalidade';
+  if(invoices){
+    // A API retorna as parcelas em ordem de vencimento.
+    const invoice=invoices.find(row=>row.status==='pending');
+    if(!invoice)return '';
+    const due=invoice.due_on,formatted=due.split('-').reverse().join('/');
+    const today=state.data.localDate;
+    if(due<today)title=`Mensalidade em atraso · ${money(invoice.amount)} · Venceu em ${formatted}`;
+    else if(due===today)title=`Vence hoje (${formatted}): mensalidade de ${money(invoice.amount)}`;
+    else title=`Próxima mensalidade: ${money(invoice.amount)} em ${formatted}`;
+  }
+  return `<aside class="notice-box monthly-reminder" aria-label="Aviso de mensalidade"><div><strong>${esc(title)}</strong><p>${rule}</p></div><button class="btn btn-outline btn-small" type="button" data-view="monthly">Ver mensalidades →</button></aside>`;
+}
 function renderMonthly(){
   const data=state.monthlyData;
   if(!data)return `${heading('SERVIÇO DO SITE','Mensalidades','Acompanhe as 12 mensalidades do contrato.')}${empty('Carregando mensalidades…')}`;
@@ -338,7 +354,7 @@ function renderView(animate=true,onlyIfChanged=false){
   $('#crumb').textContent=labels[state.view];
   document.querySelectorAll('#admin-nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));
   const render={overview:renderOverview,orders_online:renderOrders,orders_in_person:renderOrders,orders_archive:renderArchive,tables:renderTables,products:renderProducts,combos:renderCombos,schedule:()=>renderSchedule()+renderTimeBlocks(),printing:renderPrinting,revenue:renderRevenue,coupons:renderCoupons,reports:renderReports,payments:renderPayments,fiscal:renderFiscal,monthly:renderMonthly}[state.view];
-  const markup=render();
+  const markup=(state.view==='overview'?renderMonthlyReminder():'')+render();
   if(onlyIfChanged&&state.lastView===state.view&&state.lastMarkup===markup)return;
   $('#admin-content').innerHTML=markup;
   updateAdminCountdown();
@@ -370,8 +386,23 @@ async function loadRevenue(showToast=true){
   try{state.revenueData=await api(`/api/admin/revenue?date=${encodeURIComponent(date)}`);state.revenueDate=date;state.revenueLoadedAt=Date.now();if(state.view==='revenue')renderView(false);}
   catch(error){if(showToast)toast(error.message);}
 }
-async function loadMonthly(showToast=true){try{state.monthlyData=await api('/api/admin/monthly');if(state.view==='monthly')renderView(false);}catch(error){if(showToast)toast(error.message);}}
-async function handleMonthlyReturn(){const url=new URL(location.href),month=url.searchParams.get('mensalidade');if(!/^\d{4}-\d{2}$/.test(month||''))return;state.view='monthly';await loadMonthly(false);const transaction=url.searchParams.get('transaction_nsu'),slug=url.searchParams.get('slug');if(transaction&&slug){try{const result=await api(`/api/admin/monthly/${month}/verify`,{method:'POST',body:JSON.stringify({transaction_nsu:transaction,slug})});await loadMonthly(false);toast(result.paid?'Mensalidade confirmada pela InfinitePay.':'A mensalidade ainda não foi confirmada pela operadora.');}catch(error){toast(error.message);}}else toast('Confira a situação da mensalidade; a confirmação pode levar alguns instantes.');url.searchParams.delete('mensalidade');url.searchParams.delete('transaction_nsu');url.searchParams.delete('slug');history.replaceState({},'',url.pathname+url.search+url.hash);}
+async function loadMonthly(showToast=true){try{state.monthlyData=await api('/api/admin/monthly');if(state.view==='monthly'||state.view==='overview')renderView(false,true);}catch(error){if(showToast)toast(error.message);}}
+async function loadMonthlyOnEntry(){
+  const url=new URL(location.href),month=url.searchParams.get('mensalidade');
+  if(!/^\d{4}-\d{2}$/.test(month||''))return loadMonthly(false);
+  state.view='monthly';
+  await loadMonthly(false);
+  const transaction=url.searchParams.get('transaction_nsu'),slug=url.searchParams.get('slug');
+  if(transaction&&slug){
+    try{
+      const result=await api(`/api/admin/monthly/${month}/verify`,{method:'POST',body:JSON.stringify({transaction_nsu:transaction,slug})});
+      await loadMonthly(false);
+      toast(result.paid?'Mensalidade confirmada pela InfinitePay.':'A mensalidade ainda não foi confirmada pela operadora.');
+    }catch(error){toast(error.message);}
+  }else toast('Confira a situação da mensalidade; a confirmação pode levar alguns instantes.');
+  for(const key of ['mensalidade','transaction_nsu','slug'])url.searchParams.delete(key);
+  history.replaceState({},'',url.pathname+url.search+url.hash);
+}
 function setView(v){state.view=v;renderView();if(v==='printing')listPrinters(false);if(v==='revenue')loadRevenue();if(v==='monthly')loadMonthly();$('.admin-sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});if(state.data)startPolling();const staticViews=['products','combos','schedule','coupons','fiscal','monthly'];(staticViews.includes(v)?refresh(true,false):refreshLive(true)).catch(error=>toast(error.message));}
 function modal(html){$('#admin-modal').innerHTML=html;$('#admin-modal-backdrop').classList.toggle('table-manager-open',html.includes('class="table-manager"'));$('#admin-modal-backdrop').classList.remove('hidden');if(window.gsap)gsap.fromTo('#admin-modal',{opacity:0,y:18},{opacity:1,y:0,duration:.25});}
 function closeModal(){$('#admin-modal-backdrop').classList.add('hidden')}
@@ -681,7 +712,15 @@ async function listPrinters(showToast=true,render=true){
     if(showToast)toast(d.error||`${d.printers.length} impressora(s) encontrada(s).`);
   }catch(e){if(showToast)toast(e.message);}
 }
-$('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('#login-password').value})});$('#login-error').textContent='';$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();await handleMonthlyReturn();startPolling();}catch(err){$('#login-error').textContent=err.message;}};
+async function enterAdmin(){
+  state.view='overview';
+  state.monthlyData=null;
+  $('#admin-login').classList.add('hidden');
+  $('#admin-app').classList.remove('hidden');
+  await refresh();
+  await loadMonthlyOnEntry();
+}
+$('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('#login-password').value})});$('#login-error').textContent='';await enterAdmin();}catch(err){$('#login-error').textContent=err.message;}};
 $('#logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST',body:'{}'});clearTimeout(state.timer);clearTimeout(state.shiftTimer);state.timer=null;state.shiftTimer=null;state.data=null;$('#admin-app').classList.add('hidden');$('#admin-login').classList.remove('hidden');$('#login-password').value='';};
 $('#sidebar-toggle').onclick=()=>$('.admin-sidebar').classList.toggle('open');
 $('#admin-modal-backdrop').onclick=e=>{if(e.target===$('#admin-modal-backdrop'))closeModal()};
@@ -852,5 +891,4 @@ document.addEventListener('click',async event=>{
   if(sync){sync.disabled=true;try{await refresh(true,false);toast('Pedidos sincronizados.');}catch(error){toast(error.message);}finally{sync.disabled=false;}}
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.timer)pollDashboard();});
-(async()=>{try{await api('/api/admin/session');$('#admin-login').classList.add('hidden');$('#admin-app').classList.remove('hidden');await refresh();await handleMonthlyReturn();startPolling();}catch{}})();
-
+(async()=>{try{await api('/api/admin/session');await enterAdmin();}catch{}})();
