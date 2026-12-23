@@ -310,7 +310,7 @@ async function publicRoutes(req,res,path,url){
     if(order.payment_status==='expired')return fail(res,409,'O prazo de 10 minutos deste pedido terminou. Faça um novo pedido.');
     if(order.payment_url)return send(res,200,{paymentUrl:order.payment_url});
     try{const link=await createInfinitePayLink(orderOut(order,true),(await settings()).infinitePayHandle);await query('UPDATE orders SET payment_url=$1 WHERE id=$2',[link.url,order.id]);await event(order.id,'payment_link','Link InfinitePay criado.');return send(res,200,{paymentUrl:link.url});}
-    catch{return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}
+    catch(error){await event(order.id,'payment_error',String(error?.message||error).slice(0,200));return fail(res,502,'Não foi possível abrir o checkout da InfinitePay.');}
   }
   if(req.method==='POST'&&path==='/api/payments/demo/confirm'){
     const input=await body(req),order=(await query('SELECT * FROM orders WHERE id=$1',[Number(input.id)]))[0];

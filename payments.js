@@ -34,7 +34,7 @@ export async function createInfinitePayLink(order, configuredHandle = defaultHan
   const deadline = Date.parse(order.created_at) + ONLINE_PAYMENT_EXPIRY_MS;
   if (!Number.isFinite(deadline) || deadline <= Date.now()) throw new Error('O prazo de 10 minutos deste pedido terminou. Faça um novo pedido.');
   const payload = {
-    ...(apiKey ? {} : {handle}),
+    handle,
     order_nsu: order.payment_nsu,
     items: [{quantity:1,price:order.total,description:`Pedido Yume ${order.code}`}],
     customer: {name:order.customer,phone_number:`+55${order.phone}`}

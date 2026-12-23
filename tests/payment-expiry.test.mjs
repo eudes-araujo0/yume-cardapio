@@ -73,6 +73,7 @@ const linkCreatedAt=new Date(Date.now()-2*60_000).toISOString();
 await createInfinitePayLink({created_at:linkCreatedAt,payment_nsu:'LINK-TEST',total:1000,code:'#9999',customer:'Teste',phone:'81999999999',id:9999,token:'link-token'});
 const validUntil=Date.parse(calls.find(call=>call.url.endsWith('/links')).payload.options.valid_until);
 assert.equal(validUntil,Date.parse(linkCreatedAt)+ONLINE_PAYMENT_EXPIRY_MS);
+assert.equal(calls.find(call=>call.url.endsWith('/links')).payload.handle,'test-handle');
 await assert.rejects(createInfinitePayLink({created_at:createdAt,code:'#9999'}),/prazo de 10 minutos/);
 
 await pg.close();
