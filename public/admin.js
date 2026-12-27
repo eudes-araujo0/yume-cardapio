@@ -263,6 +263,15 @@ function printJobTitle(job){
   if(['conta_mesa','reimpressao_conta'].includes(job.kind))return `Conta da mesa ${String(job.table_number).padStart(2,'0')} · ${job.kind==='reimpressao_conta'?'Reimpressão':'Primeira via'}`;
   return `Pedido #${String(job.order_id).padStart(4,'0')} · ${esc(job.customer)} · ${job.kind==='reimpressao'?'Reimpressão':'Primeira via'}`;
 }
+function renderStationList(stations){
+  if(!stations.length)return '<p>Nenhum computador registrado. Abra a Yume Estação no PC da cozinha, entre com a senha do painel e clique em “Buscar impressoras”.</p>';
+  return stations.map(station=>{
+    const status=station.online?'Conectado':'Offline';
+    const lastSeen=station.lastSeen?'Última comunicação em '+date(station.lastSeen):'Sem horário registrado';
+    const detail=station.online?station.printers.length+' impressora(s) detectada(s)':lastSeen;
+    return `<div class="order-mini"><div class="order-mini-info"><strong>PC · ${esc(station.host)}</strong><small>${esc(detail)}</small></div><span class="status-pill ${station.online?'printed':'error'}">● ${status}</span></div>`;
+  }).join('');
+}
 function renderPrinting(){
   const s=state.data.settings,jobs=state.data.jobs,cloud=!!state.data.cloudMode;
   const waiting=jobs.filter(j=>['pending','awaiting_printer'].includes(j.status)).length;
@@ -275,7 +284,9 @@ function renderPrinting(){
   return `${heading(cloud?'IMPRESSÃO ONLINE':'IMPRESSÃO LOCAL','Impressão','Comandas térmicas, fila persistente e reimpressão controlada.',`<button id="refresh-printers" class="btn btn-outline btn-small">Buscar impressoras ↻</button><button id="sample-receipt" class="btn btn-outline btn-small">Ver exemplo da comanda</button><button id="test-print" class="btn btn-outline btn-small">Testar impressão</button>`)}
     <div class="notice-box">Instale a <strong>Yume Estação</strong> no computador da cozinha e entre com a senha do painel. Ela detecta as impressoras do Windows e permanece na bandeja, sem exigir uma aba aberta. Escolha a impressora abaixo e salve. As comandas liberadas entram automaticamente na fila. O teste imprime apenas um exemplo, sem criar pedido ou pagamento.</div>
     <div class="settings-grid">
-      <div class="setting-card"><h3>Impressora da cozinha</h3><p>${stationOnline?'● Estação Windows conectada':cloud?'Estação Windows desconectada. Abra o aplicativo no computador da cozinha.':'Impressoras instaladas neste computador.'}</p>${stations.filter(station=>station.online).map(station=>`<p><small>${esc(station.host)} · ${station.printers.length} impressora(s) detectada(s)</small></p>`).join('')}<form id="printer-form" class="admin-form">
+      <div class="setting-card"><h3>Impressora da cozinha</h3>
+        ${cloud?(state.printerInventory?renderStationList(stations):'<p>Consultando computadores…</p>'):'<p>Impressoras instaladas neste computador.</p>'}
+        <form id="printer-form" class="admin-form">
         <input type="hidden" name="printMode" value="windows">
         <label>Impressoras disponíveis no Windows<select name="printerName" id="printer-select" required><option value="">${stationOnline?'Selecione uma impressora':'Aguardando estação Windows'}</option>${printers.map(name=>`<option value="${esc(name)}" ${name===selected?'selected':''}>${esc(name)}</option>`).join('')}${selected&&!currentOnline?`<option value="${esc(selected)}" selected disabled>${esc(selected)} · desconectada</option>`:''}</select></label>
         <label>Largura do papel<select name="receiptWidth"><option value="80" ${s.receiptWidth==='80'?'selected':''}>80 mm · padrão</option><option value="58" ${s.receiptWidth==='58'?'selected':''}>58 mm · compacta</option></select></label>
